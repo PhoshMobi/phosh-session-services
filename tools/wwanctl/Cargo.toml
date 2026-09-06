@@ -1,0 +1,20 @@
+[package]
+name = "wwanctl"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+log = "0.4.32"
+chrono = "0.4.45"
+clap = { version = "4.6", features = ["derive"] }
+phosh-wwan-common = { path = "../../phosh-wwan-monitor/common" }
+
+[dependencies.zbus]
+default-features = false
+features = ["tokio"]
+version = "5.15"
+
+[dependencies.tokio]
+default-features = false
+features = ["fs", "macros", "rt", "sync", "time"]
+version = "1.49"

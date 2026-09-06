@@ -8,6 +8,7 @@ Build-Depends:
  desktop-file-utils,
  gtk-update-icon-cache,
  libadwaita-1-dev,
+ libsqlite3-dev,
  meson,
  pkgconf,
  rustc (>= 1.86) | rustup,
