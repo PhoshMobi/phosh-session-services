@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use gettextrs::{bind_textdomain_codeset, bindtextdomain, setlocale, textdomain};
 use phosh_wwan_monitor::{Backend, Database, Manager, State, config};
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::RwLock;
 
 fn i18n_init() {
@@ -22,6 +23,14 @@ fn i18n_init() {
     bind_textdomain_codeset(config::GETTEXT_PACKAGE, "UTF-8")
         .expect("Unable to set the text domain encoding");
     textdomain(config::GETTEXT_PACKAGE).expect("Unable to switch to the text domain");
+}
+
+async fn shutdown_signal() {
+    let mut term = signal(SignalKind::terminate()).expect("Unable to install SIGTERM handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
 }
 
 #[tokio::main]
@@ -68,9 +77,17 @@ async fn main() -> ExitCode {
         }
     };
 
-    if let Err(error) = backend.monitor().await {
-        tracing::error!("Backend monitor failed: {error}");
-        return ExitCode::FAILURE;
+    tokio::select! {
+        result = backend.monitor() => {
+            if let Err(error) = result {
+                tracing::error!("Backend monitor failed: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+        () = shutdown_signal() => {
+            tracing::info!("Shutting down");
+            backend.shutdown().await;
+        }
     }
 
     ExitCode::SUCCESS

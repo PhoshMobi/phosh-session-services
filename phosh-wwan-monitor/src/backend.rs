@@ -11,17 +11,14 @@ use std::sync::Arc;
 use futures_lite::stream::StreamExt;
 use phosh_session_services::mm::MmEvent;
 use phosh_session_services::{mm, nm};
-use tokio::sync::{Mutex, RwLock, broadcast, mpsc, watch};
-use tokio::task::JoinHandle;
-use tokio::time::{Duration, sleep};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Mutex, RwLock, broadcast, mpsc};
 use zbus::{Connection, Result};
 
-use crate::limit_monitor::{LimitDbRequest, LimitMonitor, LimitStatus};
-use crate::traffic_monitor::{TrafficDbRequest, TrafficMonitor};
+use crate::sampler::Sampler;
 use crate::{Database, Manager, Modem, Sim, SimDbRequest, SimEvent, State};
 
 const MANAGER_PATH: &str = "/mobi/phosh/Wwan";
-const SIM_PATH_PREFIX: &str = "/mobi/phosh/Wwan/Sim";
 
 enum ManagerProperty {
     NetworkingEnabled,
@@ -45,17 +42,7 @@ pub struct Backend {
     sim_db_tx: mpsc::Sender<SimDbRequest>,
     sim_db_rx: Mutex<mpsc::Receiver<SimDbRequest>>,
 
-    traffic_tx: mpsc::Sender<TrafficDbRequest>,
-    traffic_rx: Mutex<Option<mpsc::Receiver<TrafficDbRequest>>>,
-    traffic_shutdown_tx: Mutex<Option<mpsc::Sender<()>>>,
-    traffic_task: Mutex<Option<JoinHandle<()>>>,
-    traffic_retry_stop_tx: Mutex<Option<watch::Sender<bool>>>,
-    current_traffic: Mutex<Option<(String, String)>>,
-
-    limit_tx: mpsc::Sender<LimitDbRequest>,
-    limit_rx: Mutex<Option<mpsc::Receiver<LimitDbRequest>>>,
-    limit_task: Mutex<Option<JoinHandle<()>>>,
-    current_iccid: Mutex<Option<String>>,
+    sampler: Mutex<Option<Sampler>>,
 }
 
 #[allow(clippy::missing_errors_doc, clippy::too_many_lines)]
@@ -67,8 +54,6 @@ impl Backend {
     ) -> zbus::Result<Self> {
         let (tx, _) = broadcast::channel(16);
         let (sim_db_tx, sim_db_rx) = mpsc::channel(32);
-        let (traffic_tx, traffic_rx) = mpsc::channel(16);
-        let (limit_tx, limit_rx) = mpsc::channel(16);
         let modem_manager = mm::ModemManager::new().await?;
         let network_manager = nm::NetworkManager::new().await?;
 
@@ -81,16 +66,7 @@ impl Backend {
             sim_event_tx: tx,
             sim_db_tx,
             sim_db_rx: Mutex::new(sim_db_rx),
-            traffic_tx,
-            traffic_rx: Mutex::new(Some(traffic_rx)),
-            traffic_shutdown_tx: Mutex::new(None),
-            traffic_task: Mutex::new(None),
-            traffic_retry_stop_tx: Mutex::new(None),
-            current_traffic: Mutex::new(None),
-            limit_tx,
-            limit_rx: Mutex::new(Some(limit_rx)),
-            limit_task: Mutex::new(None),
-            current_iccid: Mutex::new(None),
+            sampler: Mutex::new(None),
         })
     }
 
@@ -111,8 +87,70 @@ impl Backend {
             tracing::error!("Failed to emit CurrentSimIccid changed signal: {err}");
         }
 
-        self.stop_traffic_monitor().await;
-        self.stop_limit_monitor().await;
+        self.stop_sampler().await;
+    }
+
+    async fn update_sampler(&self, interface: String, iccid: Option<String>) {
+        let Some(iccid) = iccid else {
+            tracing::info!("No active SIM, stopping sampler");
+            self.stop_sampler().await;
+            return;
+        };
+
+        let mut slot = self.sampler.lock().await;
+        if slot
+            .as_ref()
+            .is_some_and(|sampler| sampler.is_running_for(&interface, &iccid))
+        {
+            return;
+        }
+        if let Some(old) = slot.take() {
+            old.stop().await;
+        }
+
+        tracing::info!("Starting sampler for {interface} and SIM {iccid}");
+        *slot = Some(Sampler::start(
+            interface,
+            iccid,
+            Arc::clone(&self.database),
+            self.session_bus_connection.clone(),
+            self.network_manager.clone(),
+        ));
+    }
+
+    async fn stop_sampler(&self) {
+        let sampler = self.sampler.lock().await.take();
+        if let Some(sampler) = sampler {
+            sampler.stop().await;
+        }
+    }
+
+    /// Writes out what we sampled so far
+    pub async fn shutdown(&self) {
+        self.stop_sampler().await;
+    }
+
+    async fn watch_settings(&self) -> zbus::Result<()> {
+        let mut rx = self.sim_event_tx.subscribe();
+
+        loop {
+            let iccid = match rx.recv().await {
+                Ok(SimEvent::SettingsChanged { iccid }) => Some(iccid),
+                Err(RecvError::Lagged(skipped)) => {
+                    tracing::warn!("Missed {skipped} settings events");
+                    None
+                }
+                Err(RecvError::Closed) => return Ok(()),
+            };
+
+            if let Some(sampler) = self.sampler.lock().await.as_ref()
+                && iccid
+                    .as_deref()
+                    .is_none_or(|iccid| iccid == sampler.iccid())
+            {
+                sampler.poke();
+            }
+        }
     }
 
     async fn emit_manager_properties_changed(
@@ -168,236 +206,6 @@ impl Backend {
         }
 
         Ok(())
-    }
-
-    async fn emit_sim_usage_properties_changed(&self, iccid: &str) -> zbus::Result<()> {
-        let path = format!("{SIM_PATH_PREFIX}/{iccid}");
-
-        let server = self.session_bus_connection.object_server();
-        let iface_ref = server.interface::<_, Sim>(path.as_str()).await?;
-        let iface = iface_ref.get_mut().await;
-        let emitter = iface_ref.signal_emitter();
-
-        iface.today_usage_changed(&emitter.clone()).await?;
-        iface.this_month_usage_changed(&emitter.clone()).await?;
-        iface.total_usage_changed(&emitter.clone()).await?;
-        iface.usage_in_period_changed(&emitter.clone()).await?;
-
-        tracing::info!(iccid, "Emitted SIM usage property changed signal");
-
-        Ok(())
-    }
-
-    async fn stop_traffic_monitor(&self) {
-        if let Some(tx) = self.traffic_retry_stop_tx.lock().await.take() {
-            let _ = tx.send(true);
-        }
-
-        if let Some(shutdown_tx) = self.traffic_shutdown_tx.lock().await.take() {
-            let _ = shutdown_tx.send(()).await;
-        }
-
-        // wait for acculmulated bytes to flush
-        {
-            let mut task = self.traffic_task.lock().await;
-            if let Some(handle) = task.take() {
-                if let Err(err) = handle.await {
-                    tracing::error!("Traffic monitor task join error: {}", err);
-                } else {
-                    tracing::info!("Stopped traffic monitor cleanly");
-                }
-            }
-        }
-
-        let mut current = self.current_traffic.lock().await;
-        *current = None;
-    }
-
-    async fn stop_limit_monitor(&self) {
-        {
-            let mut task = self.limit_task.lock().await;
-            if let Some(handle) = task.take() {
-                handle.abort();
-                tracing::info!("Stopped limit monitor");
-            }
-        }
-
-        let mut current = self.current_iccid.lock().await;
-        *current = None;
-    }
-
-    async fn update_limit_monitor(&self, iccid: Option<String>) {
-        {
-            let state = self.state.read().await;
-            if state.current_interface.is_none() {
-                tracing::info!("gsm is not used for internet");
-                self.stop_limit_monitor().await;
-                return;
-            }
-        }
-
-        let Some(iccid) = iccid else {
-            tracing::info!("No active SIM, stopping limit monitor");
-            self.stop_limit_monitor().await;
-            return;
-        };
-
-        // make sure this SIM is currently providing the connection.
-        let is_current_sim = {
-            let state = self.state.read().await;
-            state
-                .current_sim
-                .as_ref()
-                .is_some_and(|sim| sim.iccid == iccid)
-        };
-
-        if !is_current_sim {
-            tracing::debug!(
-                "SIM {} is not the currently active SIM, not starting limit monitor",
-                iccid
-            );
-            return;
-        }
-
-        let settings = match self.database.get_sim_settings(&iccid) {
-            Ok(settings) => settings,
-            Err(err) => {
-                tracing::error!("Failed to get settings for SIM {}: {}", iccid, err);
-                return;
-            }
-        };
-
-        // data limit disabled -> no limit monitor needed.
-        if !settings.data_limit_enabled {
-            tracing::info!("Data limit disabled for {}, stopping limit monitor", iccid);
-            self.stop_limit_monitor().await;
-            return;
-        }
-
-        // already monitoring this SIM.
-        {
-            let current = self.current_iccid.lock().await;
-            if current.as_deref() == Some(iccid.as_str()) {
-                return;
-            }
-        }
-
-        // different SIM is being monitored, stop the old monitor first.
-        self.stop_limit_monitor().await;
-
-        // remember which SIM are monitoring.
-        {
-            let mut current = self.current_iccid.lock().await;
-            *current = Some(iccid.clone());
-        }
-
-        tracing::info!("Starting limit monitor for {}", iccid);
-
-        let limit_tx = self.limit_tx.clone();
-        let handle = tokio::spawn(async move {
-            let monitor = LimitMonitor::new(iccid.clone(), limit_tx);
-            if let Err(err) = monitor.monitor().await {
-                tracing::error!("Limit monitor for {} exited: {}", iccid, err);
-            }
-
-            // Retry on failure until the backend stops the task.
-            // The monitor may fail even while `settings.data_limit_enabled` is still true,
-            // without triggering a settings or network state change.
-            // Retrying ensures monitoring resumes automatically once the error is resolved.
-            loop {
-                match monitor.monitor().await {
-                    Ok(()) => break,
-
-                    Err(err) => {
-                        tracing::warn!("Limit monitor failed for {iccid}: {err}. Retrying...");
-
-                        sleep(Duration::from_secs(5)).await;
-                    }
-                }
-            }
-        });
-
-        let mut task = self.limit_task.lock().await;
-        *task = Some(handle);
-    }
-
-    async fn update_traffic_monitor(&self, iface: String, iccid: Option<String>) {
-        let Some(iccid) = iccid else {
-            tracing::info!("No active SIM, stopping traffic monitor");
-            self.stop_traffic_monitor().await;
-            return;
-        };
-
-        // don't restart if we're already monitoring the same
-        // interface and SIM, and the task is still running.
-        {
-            let current = self.current_traffic.lock().await;
-            let task = self.traffic_task.lock().await;
-
-            let is_running = task.as_ref().is_some_and(|handle| !handle.is_finished());
-
-            if current.as_ref() == Some(&(iface.clone(), iccid.clone())) && is_running {
-                return;
-            }
-        }
-
-        // stop previous monitor.
-        self.stop_traffic_monitor().await;
-
-        // remember the interface and SIM being monitored.
-        {
-            let mut current = self.current_traffic.lock().await;
-            *current = Some((iface.clone(), iccid.clone()));
-        }
-
-        tracing::info!(
-            "Starting traffic monitor for interface {} and SIM {}",
-            iface,
-            iccid
-        );
-
-        let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
-        {
-            let mut stx = self.traffic_shutdown_tx.lock().await;
-            *stx = Some(shutdown_tx);
-        }
-
-        let traffic_tx = self.traffic_tx.clone();
-        let (retry_stop_tx, mut retry_stop_rx) = watch::channel(false);
-        *self.traffic_retry_stop_tx.lock().await = Some(retry_stop_tx);
-
-        let handle = tokio::spawn(async move {
-            let mut monitor = TrafficMonitor::new(iface.clone(), iccid, traffic_tx, shutdown_rx);
-
-            // Restart the monitor on failure, as errors may occur even while the interface
-            // is still being used for mobile data, without triggering a network state change.
-            // Exit on normal shutdown or when the backend requests a stop.
-            loop {
-                if *retry_stop_rx.borrow() {
-                    break;
-                }
-
-                match monitor.monitor().await {
-                    Ok(()) => break,
-
-                    Err(err) => {
-                        tracing::warn!("Traffic monitor failed for {iface}: {err}. Retrying...");
-
-                        tokio::select! {
-                            () = sleep(Duration::from_secs(5)) => {}
-                            result = retry_stop_rx.changed() => {
-                                if result.is_err() || *retry_stop_rx.borrow() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-
-        let mut task = self.traffic_task.lock().await;
-        *task = Some(handle);
     }
 
     async fn sync_nm_state(&self) -> zbus::Result<()> {
@@ -507,10 +315,8 @@ impl Backend {
             state.current_sim.as_ref().map(|sim| sim.iccid.clone())
         };
 
-        self.update_traffic_monitor(net_state.ip_interface.unwrap(), current_iccid.clone())
+        self.update_sampler(net_state.ip_interface.unwrap(), current_iccid)
             .await;
-
-        self.update_limit_monitor(current_iccid).await;
 
         Ok(())
     }
@@ -762,17 +568,6 @@ impl Backend {
         Ok(())
     }
 
-    async fn watch_data_limit(&self) -> zbus::Result<()> {
-        let mut rx = self.sim_event_tx.subscribe();
-
-        while let Ok(SimEvent::SettingsChanged { iccid }) = rx.recv().await {
-            tracing::info!("Settings changed for {}", iccid);
-            self.update_limit_monitor(Some(iccid)).await;
-        }
-
-        Ok(())
-    }
-
     fn handle_sim_db_request(&self, request: SimDbRequest) {
         match request {
             SimDbRequest::GetTodayUsage { iccid, reply } => {
@@ -839,118 +634,10 @@ impl Backend {
         Ok(())
     }
 
-    async fn watch_traffic_db_request(&self) -> zbus::Result<()> {
-        let mut rx = {
-            let mut receiver = self.traffic_rx.lock().await;
-            receiver
-                .take()
-                .expect("traffic watcher can only be started once")
-        };
-
-        while let Some(payload) = rx.recv().await {
-            tracing::debug!(
-                iccid = %payload.iccid,
-                usage = payload.usage_bytes,
-                "Received traffic update"
-            );
-
-            match self
-                .database
-                .add_daily_usage(&payload.iccid, payload.usage_bytes)
-            {
-                Ok(()) => {
-                    if let Err(err) = self.emit_sim_usage_properties_changed(&payload.iccid).await {
-                        tracing::error!(
-                            iccid = %payload.iccid,
-                            "Failed to emit SIM usage property changed signals: {err}"
-                        );
-                    }
-                }
-                Err(err) => {
-                    tracing::error!(
-                        iccid = %payload.iccid,
-                        "Failed to update database with updated usage: {err}"
-                    );
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn watch_limit_db_request(&self) -> zbus::Result<()> {
-        let mut rx = {
-            let mut receiver = self.limit_rx.lock().await;
-            receiver
-                .take()
-                .expect("limit watcher can only be started once")
-        };
-
-        while let Some(payload) = rx.recv().await {
-            match payload {
-                LimitDbRequest::GetStatus { iccid, response_tx } => {
-                    let result = self.database.get_sim_settings(&iccid).and_then(|settings| {
-                        self.database
-                            .get_usage_in_period(
-                                &iccid,
-                                &settings.usage_period_start_date,
-                                &settings.usage_period_end_date,
-                            )
-                            .map(|usage_bytes| LimitStatus {
-                                settings,
-                                usage_bytes,
-                            })
-                    });
-
-                    if response_tx
-                        .send(result.map_err(|err| err.to_string()))
-                        .is_err()
-                    {
-                        tracing::debug!(iccid, "Limit monitor stopped before receiving status");
-                    }
-                }
-                LimitDbRequest::ThresholdNotified { iccid } => {
-                    self.mark_limit_notification(&iccid, true);
-                }
-                LimitDbRequest::LimitNotified { iccid } => {
-                    self.mark_limit_notification(&iccid, false);
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn mark_limit_notification(&self, iccid: &str, threshold: bool) {
-        let result = self
-            .database
-            .get_sim_settings(iccid)
-            .and_then(|mut settings| {
-                if threshold {
-                    settings.threshold_notified = true;
-                } else {
-                    settings.limit_notified = true;
-                }
-                self.database.set_sim_settings(iccid, &settings)
-            });
-
-        match result {
-            Ok(()) if threshold => tracing::debug!(iccid, "Threshold notified set to TRUE"),
-            Ok(()) => tracing::debug!(iccid, "Limit notified set to TRUE"),
-            Err(err) => tracing::error!(iccid, "Failed to update limit notification state: {err}"),
-        }
-    }
-
     async fn watch_devices(&self) -> Result<()> {
         self.discover_sim().await?;
         self.sync_nm_state().await?;
-        tokio::try_join!(
-            self.watch_nm(),
-            self.watch_mm(),
-            self.watch_data_limit(),
-            self.watch_traffic_db_request(),
-            self.watch_limit_db_request()
-        )?;
+        tokio::try_join!(self.watch_nm(), self.watch_mm(), self.watch_settings())?;
         Ok(())
     }
 

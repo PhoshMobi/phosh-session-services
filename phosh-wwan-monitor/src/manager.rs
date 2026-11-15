@@ -146,7 +146,7 @@ impl Manager {
     }
 }
 
-fn sim_object_path(iccid: &str) -> String {
+pub(crate) fn sim_object_path(iccid: &str) -> String {
     format!("{SIM_PATH_PREFIX}/{iccid}")
 }
 
