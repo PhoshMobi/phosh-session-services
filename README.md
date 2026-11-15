@@ -34,9 +34,8 @@ Then, run the server `phosh-syncbus`.
 $ build/phosh-syncbus/phosh-syncbus
 ```
 
-You can use
-[`RUST_LOG`](https://docs.rs/env_logger/latest/env_logger/#enabling-logging) to
-configure logging. For example, to enable debug logging, use `RUST_LOG=debug`.
+You can use [`RUST_LOG`][] to configure logging. For example, to
+enable debug logging, use `RUST_LOG=debug`.
 
 ```sh
 $ RUST_LOG=debug build/phosh-syncbus/phosh-syncbus
@@ -101,9 +100,8 @@ prefix
 phosh-os-updater indicates when new OS updates are available. It uses
 `org.freedesktop.sysupdate1` for that.
 
-You can use
-[`RUST_LOG`](https://docs.rs/env_logger/latest/env_logger/#enabling-logging) to
-configure logging. For example, to enable trace logging for only our modules use:
+You can use [`RUST_LOG`][] to configure logging. For example, to
+enable trace logging for only our modules use:
 
 ```sh
 RUST_LOG=phosh_os_updater=trace,phosh_session_services=trace phosh-os-updater
@@ -125,15 +123,37 @@ server = 'https://ntfy.example.com'
 Secrets are stored in the user's keyring. State is kept in
 `~/.local/state/phosh-push-distributor/`.
 
-You can use
-[`RUST_LOG`](https://docs.rs/env_logger/latest/env_logger/#enabling-logging) to
-configure logging:
+You can use [`RUST_LOG`][] to configure logging:
 
 ```sh
 RUST_LOG=phosh_push_distributor=trace phosh-push-distributor
+```
+
+## Phosh Wwan Monitor
+
+The wwan monitor tracks mobile data usage and warns when hitting a limit. To
+introspect the DBus interface use
+
+```sh
+# Introspect main interface
+busctl --user introspect mobi.phosh.Wwan /mobi/phosh/Wwan
+# See managed SIM cards
+busctl --user call mobi.phosh.Wwan /mobi/phosh/Wwan org.freedesktop.DBus.ObjectManager GetManagedObjects
+# Introspect a SIM by ICCID
+busctl --user introspect mobi.phosh.Wwan /mobi/phosh/Wwan/Sim/<iccid>
+```
+
+or use `wwanctl`.
+
+You can use [`RUST_LOG`][] to configure logging:
+
+```sh
+RUST_LOG=phosh_wwan_monitor=debug phosh-wwan-monitor
 ```
 
 ## Getting in Touch
 
 Please use [`phosh.mobi`](https://matrix.to/#/#phosh:phosh.mobi) Matrix channel
 to communicate with the developers.
+
+[`RUST_LOG`]: https://docs.rs/env_logger/latest/env_logger/#enabling-logging
