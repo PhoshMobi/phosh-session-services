@@ -1,3 +1,4 @@
+usr/bin/wwanctl
 usr/lib/systemd/user/*.service
 usr/libexec/*
 usr/share/applications/*.desktop

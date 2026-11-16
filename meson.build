@@ -28,15 +28,23 @@ services = [
     'A D-Bus server for Syncthing.',
     'dbus',
   ],
+  [
+    'phosh-wwan-monitor',
+    'mobi.phosh.Wwan',
+    'A D-Bus server for Wwan data usage monitoring',
+    'dbus',
+  ],
 ]
 
 server_exe_name = 'phosh-syncbus'
 push_distributor_exe_name = 'phosh-push-distributor'
 demo_exe_name = 'phosh-syncbus-demo'
+wwan_exe_name = 'phosh-wwan-monitor'
 
 conf_data = configuration_data()
 
 prefix = get_option('prefix')
+bin_dir = prefix / get_option('bindir')
 data_dir = prefix / get_option('datadir')
 lib_dir = get_option('libdir')
 libexec_dir = prefix / get_option('libexecdir')
@@ -74,9 +82,11 @@ cargo_env.set('CARGO_HOME', meson.project_build_root() / 'cargo')
 
 subdir('po')
 subdir('data')
+subdir('tools')
 subdir('phosh-os-updater')
 subdir('phosh-push-distributor')
 subdir('phosh-syncbus')
+subdir('phosh-wwan-monitor')
 
 if get_option('demo')
   subdir('demo')

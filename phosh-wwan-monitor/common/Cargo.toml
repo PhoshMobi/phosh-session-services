@@ -1,0 +1,4 @@
+[package]
+name = "phosh-wwan-common"
+version.workspace = true
+edition.workspace = true

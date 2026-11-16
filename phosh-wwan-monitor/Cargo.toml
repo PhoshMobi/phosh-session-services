@@ -1,0 +1,34 @@
+[package]
+name = "phosh-wwan-monitor"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+futures-lite = "2.6.1"
+gettext-rs = "0.8.0"
+phosh-session-services = { path = "../phosh-session-services" }
+phosh-wwan-common = { path = "common" }
+
+[dependencies.tokio]
+default-features = false
+features = ["fs", "macros", "rt", "sync", "time"]
+version = "1.49"
+
+[dependencies.zbus]
+default-features = false
+features = ["tokio"]
+version = "5.15"
+
+[dependencies.rusqlite]
+version = "0.38.0"
+
+[dependencies.tracing]
+features = ["log"]
+version = "0.1"
+
+[dependencies.tracing-subscriber]
+version = "0.3"

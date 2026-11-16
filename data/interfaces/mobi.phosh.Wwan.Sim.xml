@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+  <node>
+  <interface name="mobi.phosh.Wwan.Sim">
+    <!-- SIM information -->
+    <property name="Iccid" type="s" access="read"/>
+    <property name="OperatorName" type="s" access="read"/>
+    <property name="Slot" type="u" access="read"/>
+    <property name="Active" type="b" access="read"/>
+    <property name="SimType" type="s" access="read"/>
+    <property name="EsimStatus" type="s" access="read"/>
+    <property name="Removability" type="s" access="read"/>
+    <property name="AssociatedModem" type="s" access="read"/>
+    <!-- Usage -->
+    <property name="TodayUsage" type="x" access="read"/>
+    <property name="ThisMonthUsage" type="x" access="read"/>
+    <property name="TotalUsage" type="x" access="read"/>
+    <property name="UsageInPeriod" type="x" access="read"/>
+    <!-- Data limit settings -->
+    <property name="DataLimitEnabled" type="b" access="readwrite"/>
+    <property name="DisableMobileDataOnLimit" type="b" access="readwrite"/>
+    <property name="UsagePeriodStartDate" type="s" access="readwrite"/>
+    <property name="UsagePeriodEndDate" type="s" access="readwrite"/>
+    <property name="UsageAlertThresholdBytes" type="x" access="readwrite"/>
+    <property name="DataLimitBytes" type="x" access="readwrite"/>
+  </interface>
+</node>

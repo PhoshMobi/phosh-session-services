@@ -1,6 +1,24 @@
 [workspace]
-default-members = ["phosh-session-services", "phosh-os-updater", "phosh-push-distributor", "phosh-syncbus"]
-members = ["phosh-session-services", "demo", "phosh-os-updater", "phosh-push-distributor", "phosh-syncbus"]
+default-members = [
+    "phosh-session-services",
+    "phosh-os-updater",
+    "phosh-push-distributor",
+    "phosh-syncbus",
+    "phosh-wwan-monitor",
+    "tools/wwanctl",
+]
+
+members = [
+    "phosh-session-services",
+    "demo",
+    "phosh-os-updater",
+    "phosh-push-distributor",
+    "phosh-syncbus",
+    "phosh-wwan-monitor",
+    "phosh-wwan-monitor/common",
+    "tools/wwanctl",
+]
+
 resolver = "3"
 
 [workspace.package]
