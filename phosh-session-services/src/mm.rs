@@ -6,15 +6,22 @@
  * Author: Gotam Gorabh <gautamy672@gmail.com>
  */
 
-use futures_lite::StreamExt;
-use log::{error, info};
+use std::collections::HashMap;
+
+use futures_lite::{Stream, StreamExt, stream};
+use log::info;
 use zbus::fdo::ManagedObjects;
-use zbus::zvariant::OwnedObjectPath;
-use zbus::{Connection, Result};
+use zbus::message::Type;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{Connection, MatchRule, MessageStream, Result};
 
 use crate::proxies::{ModemProxy, ObjectManagerProxy, SimProxy};
 
+const MM_SERVICE: &str = "org.freedesktop.ModemManager1";
 const MODEM_INTERFACE: &str = "org.freedesktop.ModemManager1.Modem";
+const MODEM_PATH_NAMESPACE: &str = "/org/freedesktop/ModemManager1/Modem";
+/// Properties of the modem interface that make us look at the SIMs again.
+const WATCHED_PROPERTIES: [&str; 3] = ["Sim", "SimSlots", "PrimarySimSlot"];
 
 #[derive(Debug, Clone)]
 pub struct ModemInfo {
@@ -58,6 +65,12 @@ impl ModemManager {
         Ok(Self {
             conx: Connection::system().await?,
         })
+    }
+
+    /// Use an existing connection instead of the system bus, e.g. for tests.
+    #[must_use]
+    pub fn from_connection(conx: Connection) -> Self {
+        Self { conx }
     }
 
     async fn managed_objects(&self) -> Result<ManagedObjects> {
@@ -170,106 +183,67 @@ impl ModemManager {
         Ok(sims)
     }
 
+    /// Stream of modem related events.
+    ///
     /// # Errors
     ///
-    /// Will return `Err` if the event stream cannot be initialized
-    pub fn subscribe_events(&self) -> Result<async_channel::Receiver<MmEvent>> {
-        let (tx, rx) = async_channel::bounded(32);
-        let conx = self.conx.clone();
+    /// Will return `Err` if the signal subscriptions cannot be set up
+    pub async fn events(&self) -> Result<impl Stream<Item = MmEvent> + Unpin + use<>> {
+        let object_manager = ObjectManagerProxy::new(&self.conx).await?;
 
-        tokio::spawn(async move {
-            if let Err(e) = Self::run_event_loop(conx, tx).await {
-                error!("ModemManager event stream loop failed: {e:?}");
-            }
-        });
-
-        Ok(rx)
-    }
-
-    async fn run_event_loop(conx: Connection, tx: async_channel::Sender<MmEvent>) -> Result<()> {
-        let object_manager = ObjectManagerProxy::new(&conx).await?;
-
-        let mut added_stream = object_manager.receive_interfaces_added().await?;
-        let mut removed_stream = object_manager.receive_interfaces_removed().await?;
-
-        // Watch pre-existing modems
-        let initial_objects = object_manager.get_managed_objects().await?;
-        for (path, interfaces) in initial_objects {
-            if interfaces.contains_key(MODEM_INTERFACE) {
-                Self::spawn_modem_watcher(&conx, path, tx.clone()).await?;
-            }
-        }
-
-        loop {
-            tokio::select! {
-                Some(signal) = added_stream.next() => {
-                    if let Ok(args) = signal.args() {
-                        let path = args.object_path;
-                        let interfaces = args.interfaces_and_properties;
-
-                        if interfaces.contains_key(MODEM_INTERFACE) {
-                            info!("Modem added at path: {path}");
-                            let _ = Self::spawn_modem_watcher(&conx, path.clone(), tx.clone()).await;
-                            let _ = tx.send(MmEvent::ModemAdded(path)).await;
-                        }
-                    }
+        let added = object_manager
+            .receive_interfaces_added()
+            .await?
+            .filter_map(|signal| {
+                let args = signal.args().ok()?;
+                if !args.interfaces_and_properties.contains_key(MODEM_INTERFACE) {
+                    return None;
                 }
+                info!("Modem added at path: {}", args.object_path);
+                Some(MmEvent::ModemAdded(args.object_path))
+            });
 
-                Some(signal) = removed_stream.next() => {
-                    if let Ok(args) = signal.args() {
-                        let path = args.object_path;
-                        let interfaces = args.interfaces;
-
-                        if interfaces.iter().any(|i| i == MODEM_INTERFACE) {
-                            info!("Modem removed at path: {path}");
-                            let _ = tx.send(MmEvent::ModemRemoved(path)).await;
-                        }
-                    }
+        let removed = object_manager
+            .receive_interfaces_removed()
+            .await?
+            .filter_map(|signal| {
+                let args = signal.args().ok()?;
+                if !args.interfaces.iter().any(|i| i == MODEM_INTERFACE) {
+                    return None;
                 }
-            }
-        }
-    }
+                info!("Modem removed at path: {}", args.object_path);
+                Some(MmEvent::ModemRemoved(args.object_path))
+            });
 
-    async fn spawn_modem_watcher(
-        conx: &Connection,
-        path: OwnedObjectPath,
-        tx: async_channel::Sender<MmEvent>,
-    ) -> Result<()> {
-        let proxy = ModemProxy::builder(conx)
-            .path(path.clone())?
-            .build()
-            .await?;
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(MM_SERVICE)?
+            .interface("org.freedesktop.DBus.Properties")?
+            .member("PropertiesChanged")?
+            .path_namespace(MODEM_PATH_NAMESPACE)?
+            .build();
+        let changed = MessageStream::for_match_rule(rule, &self.conx, None)
+            .await?
+            .filter_map(|msg| {
+                let msg = msg.ok()?;
+                let path = OwnedObjectPath::from(msg.header().path()?.to_owned());
+                let (interface, changed, invalidated): (
+                    String,
+                    HashMap<String, OwnedValue>,
+                    Vec<String>,
+                ) = msg.body().deserialize().ok()?;
 
-        let mut sim_stream = proxy.receive_sim_changed().await;
-        let mut slots_stream = proxy.receive_sim_slots_changed().await;
-        let mut primary_stream = proxy.receive_primary_sim_slot_changed().await;
-
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    Some(_) = sim_stream.next() => {
-                        info!("Active SIM changed on modem {path}");
-                        if tx.send(MmEvent::ModemChanged(path.clone())).await.is_err() {
-                            break;
-                        }
-                    }
-                    Some(_) = slots_stream.next() => {
-                        info!("SIM slots changed on modem {path}");
-                        if tx.send(MmEvent::ModemChanged(path.clone())).await.is_err() {
-                            break;
-                        }
-                    }
-                    Some(_) = primary_stream.next() => {
-                        info!("Primary SIM slot changed on modem {path}");
-                        if tx.send(MmEvent::ModemChanged(path.clone())).await.is_err() {
-                            break;
-                        }
-                    }
-                    else => break,
+                if interface != MODEM_INTERFACE
+                    || !WATCHED_PROPERTIES.iter().any(|name| {
+                        changed.contains_key(*name) || invalidated.iter().any(|i| i == name)
+                    })
+                {
+                    return None;
                 }
-            }
-        });
+                info!("SIM properties changed on modem {path}");
+                Some(MmEvent::ModemChanged(path))
+            });
 
-        Ok(())
+        Ok(stream::race(stream::race(added, removed), changed))
     }
 }

@@ -548,9 +548,9 @@ impl Backend {
     }
 
     async fn watch_mm(&self) -> zbus::Result<()> {
-        let events = self.modem_manager.subscribe_events()?;
+        let mut events = self.modem_manager.events().await?;
 
-        while let Ok(event) = events.recv().await {
+        while let Some(event) = events.next().await {
             match event {
                 MmEvent::ModemAdded(path) => {
                     tracing::info!("Modem added: {path}");
