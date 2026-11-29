@@ -6,7 +6,7 @@
  * Author: Gotam Gorabh <gautamy672@gmail.com>
  */
 
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::Sim;
 

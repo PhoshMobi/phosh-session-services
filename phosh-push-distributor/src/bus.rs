@@ -10,14 +10,14 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use zbus::Connection;
+use zbus::Variant;
 use zbus::message::{Flags, Message};
-use zbus::zvariant::Value;
 
 pub const CONNECTOR_PATH: &str = "/org/unifiedpush/Connector";
 pub const CONNECTOR_INTERFACE: &str = "org.unifiedpush.Connector2";
 
 /// The `a{sv}` argument dictionary all `UnifiedPush` calls use.
-pub type Args = HashMap<&'static str, Value<'static>>;
+pub type Args = HashMap<&'static str, Variant<'static>>;
 
 #[async_trait]
 pub trait ConnectorBus: Send + Sync {
@@ -52,10 +52,10 @@ pub trait ConnectorBus: Send + Sync {
 #[must_use]
 pub fn message_args(token: &str, payload: &[u8], id: Option<&str>) -> Args {
     let mut args = Args::new();
-    args.insert("token", Value::from(token.to_string()));
-    args.insert("message", Value::from(payload.to_vec()));
+    args.insert("token", Variant::from(token.to_string()));
+    args.insert("message", Variant::from(payload.to_vec()));
     if let Some(id) = id {
-        args.insert("id", Value::from(id.to_string()));
+        args.insert("id", Variant::from(id.to_string()));
     }
     args
 }
@@ -63,15 +63,15 @@ pub fn message_args(token: &str, payload: &[u8], id: Option<&str>) -> Args {
 #[must_use]
 pub fn new_endpoint_args(token: &str, endpoint: &str) -> Args {
     let mut args = Args::new();
-    args.insert("token", Value::from(token.to_string()));
-    args.insert("endpoint", Value::from(endpoint.to_string()));
+    args.insert("token", Variant::from(token.to_string()));
+    args.insert("endpoint", Variant::from(endpoint.to_string()));
     args
 }
 
 #[must_use]
 pub fn unregistered_args(token: &str) -> Args {
     let mut args = Args::new();
-    args.insert("token", Value::from(token.to_string()));
+    args.insert("token", Variant::from(token.to_string()));
     args
 }
 
@@ -90,10 +90,10 @@ impl DbusBus {
     /// fire-and-forget. This also means a slow to activate application
     /// can't block us.
     async fn call(&self, service: &str, member: &'static str, args: Args) -> zbus::Result<()> {
-        let message = Message::method_call(CONNECTOR_PATH, member)?
-            .interface(CONNECTOR_INTERFACE)?
-            .destination(service)?
-            .with_flags(Flags::NoReplyExpected)?
+        let message = Message::method_call(CONNECTOR_PATH, member)
+            .interface(CONNECTOR_INTERFACE)
+            .destination(service)
+            .with_flags(Flags::NO_REPLY_EXPECTED)
             .build(&args)?;
         self.conn.send(&message).await
     }

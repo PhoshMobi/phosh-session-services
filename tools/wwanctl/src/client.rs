@@ -11,8 +11,7 @@ use std::collections::HashMap;
 use chrono::{Months, NaiveDate};
 use clap::ValueEnum;
 use phosh_wwan_common::format_bytes;
-use zbus::zvariant::OwnedObjectPath;
-use zbus::{Connection, Proxy, Result};
+use zbus::{Connection, OwnedObjectPath, Proxy, Result};
 
 const WWAN_SERVICE: &str = "mobi.phosh.Wwan";
 const WWAN_PATH: &str = "/mobi/phosh/Wwan";
@@ -55,8 +54,8 @@ impl<'a> WwanClient<'a> {
         let wwan_proxy = Proxy::new(connection, WWAN_SERVICE, WWAN_PATH, WWAN_INTERFACE).await?;
 
         let object_manager = zbus::fdo::ObjectManagerProxy::builder(connection)
-            .destination(WWAN_SERVICE)?
-            .path(WWAN_PATH)?
+            .destination(WWAN_SERVICE)
+            .path(WWAN_PATH)
             .build()
             .await?;
 

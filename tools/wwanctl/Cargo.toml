@@ -13,10 +13,10 @@ phosh-wwan-common = { path = "../../phosh-wwan-monitor/common" }
 
 [dependencies.zbus]
 default-features = false
-features = ["tokio"]
-version = "5.15"
+features = ["tokio", "proxy"]
+version = "6.0"
 
 [dependencies.tokio]
 default-features = false
-features = ["macros", "rt"]
+features = ["fs", "macros", "rt", "rt-multi-thread", "sync", "time"]
 version = "1.49"
