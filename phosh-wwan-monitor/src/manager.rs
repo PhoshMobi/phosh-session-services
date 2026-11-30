@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use tokio::sync::RwLock;
 use zbus::connection::Connection;
+use zbus::fdo::RequestNameFlags;
 use zbus::interface;
 
 use crate::{Sim, State};
@@ -138,7 +139,9 @@ impl Manager {
         server.at(MANAGER_PATH, zbus::fdo::ObjectManager {}).await?;
 
         tracing::info!("Requesting bus name: {BUS_NAME}");
-        cnx.request_name(BUS_NAME).await?;
+        // Fail if we can't acquire the bus name
+        cnx.request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into())
+            .await?;
 
         tracing::info!("WWAN service is ready.");
 
@@ -152,13 +155,29 @@ pub(crate) fn sim_object_path(iccid: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SIM_PATH_PREFIX, sim_object_path};
+    use super::*;
 
     #[test]
     fn sim_object_path_uses_iccid_as_path_component() {
         assert_eq!(
             sim_object_path("8991101200003204512"),
             format!("{SIM_PATH_PREFIX}/8991101200003204512")
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a session bus: dbus-run-session -- cargo test -- --ignored"]
+    async fn second_instance_does_not_start() {
+        let state = Arc::new(RwLock::new(State::default()));
+
+        let first = Manager::new(Arc::clone(&state)).await.unwrap();
+        first.serve().await.unwrap();
+
+        let second = Manager::new(state).await.unwrap();
+        let result = second.serve().await;
+        assert!(
+            matches!(result, Err(zbus::Error::NameTaken)),
+            "a second instance must fail to take the name, got {result:?}"
         );
     }
 }
