@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use chrono::NaiveDate;
+use chrono::{Months, NaiveDate};
 use clap::ValueEnum;
 use phosh_wwan_common::format_bytes;
 use zbus::zvariant::OwnedObjectPath;
@@ -18,6 +18,7 @@ const WWAN_SERVICE: &str = "mobi.phosh.Wwan";
 const WWAN_PATH: &str = "/mobi/phosh/Wwan";
 const WWAN_INTERFACE: &str = "mobi.phosh.Wwan";
 const WWAN_SIM_INTERFACE: &str = "mobi.phosh.Wwan.Sim";
+const DATE_FORMAT: &str = "%Y-%m-%d";
 
 #[derive(ValueEnum, Debug, Clone)]
 pub enum SimProperty {
@@ -32,6 +33,10 @@ pub enum SimProperty {
 
     #[value(name = "disable-mobile-data-on-limit")]
     DisableDataOnLimit,
+
+    /// Usage period as YYYY-MM, e.g. 2026-11 for November 2026
+    #[value(name = "period")]
+    Period,
 
     #[value(name = "period-start-date")]
     PeriodStartDate,
@@ -189,10 +194,7 @@ impl<'a> WwanClient<'a> {
             println!("Today            : {}", format_bytes(today_usage));
             println!("This month       : {}", format_bytes(this_month_usage));
             println!("Total            : {}", format_bytes(total_usage));
-            println!(
-                "Period           : {} - {}",
-                usage_period_start, usage_period_end
-            );
+            println!("Period           : {usage_period_start} - {usage_period_end}");
             println!("Period usage     : {}", format_bytes(usage_in_period));
 
             return Ok(());
@@ -235,7 +237,7 @@ impl<'a> WwanClient<'a> {
                 "Disable on limit : {}",
                 if disable_mobile_data { "Yes" } else { "No" }
             );
-            println!("Period start  Date    : {period_start}");
+            println!("Period start Date     : {period_start}");
             println!("Period end Date       : {period_end}");
 
             return Ok(());
@@ -283,6 +285,10 @@ impl<'a> WwanClient<'a> {
                     .set_property("DisableMobileDataOnLimit", val)
                     .await?;
             }
+            SimProperty::Period => {
+                let (start, end) = parse_period(value)?;
+                set_period(sim_proxy, start, end).await?;
+            }
             SimProperty::PeriodStartDate => {
                 let date = validate_date(value)?;
                 sim_proxy.set_property("UsagePeriodStartDate", date).await?;
@@ -310,12 +316,142 @@ impl<'a> WwanClient<'a> {
 }
 
 fn validate_date(value: &str) -> Result<String> {
-    NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .map(|date| date.format("%Y-%m-%d").to_string())
+    NaiveDate::parse_from_str(value, DATE_FORMAT)
+        .map(|date| date.format(DATE_FORMAT).to_string())
         .map_err(|_| {
             zbus::Error::Failure(format!(
-                "Invalid date '{}': expected format YYYY-MM-DD",
-                value
+                "Invalid date '{value}': expected format YYYY-MM-DD"
             ))
         })
+}
+
+/// Parse a usage period into its first and last day. For now only `YYYY-MM`
+fn parse_period(value: &str) -> Result<(NaiveDate, NaiveDate)> {
+    // TODO: not a zbus error
+    let invalid =
+        || zbus::Error::Failure(format!("Invalid period '{value}': expected format YYYY-MM"));
+
+    let (year, month) = value.split_once('-').ok_or_else(invalid)?;
+    if year.len() != 4
+        || month.len() != 2
+        || !(year.bytes().chain(month.bytes())).all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+
+    let start = NaiveDate::from_ymd_opt(
+        year.parse().map_err(|_| invalid())?,
+        month.parse().map_err(|_| invalid())?,
+        1,
+    )
+    .ok_or_else(invalid)?;
+    let end = start
+        .checked_add_months(Months::new(1))
+        .and_then(|next| next.pred_opt())
+        .ok_or_else(invalid)?;
+
+    Ok((start, end))
+}
+
+/// TODO backend rejects invalid ranges so we need to reject a start
+/// date that is later than the end date. We should add a
+/// `SetUsagePeriod()` `DBus` method.
+fn start_first(new_start: NaiveDate, current_end: NaiveDate) -> bool {
+    new_start <= current_end
+}
+
+async fn set_period(sim_proxy: &Proxy<'_>, start: NaiveDate, end: NaiveDate) -> Result<()> {
+    let current_end: String = sim_proxy.get_property("UsagePeriodEndDate").await?;
+    let current_end = NaiveDate::parse_from_str(&current_end, DATE_FORMAT).map_err(|err| {
+        zbus::Error::Failure(format!("Invalid stored end date '{current_end}': {err}"))
+    })?;
+
+    let start_first = start_first(start, current_end);
+    let start = start.format(DATE_FORMAT).to_string();
+    let end = end.format(DATE_FORMAT).to_string();
+
+    if start_first {
+        sim_proxy
+            .set_property("UsagePeriodStartDate", start)
+            .await?;
+        sim_proxy.set_property("UsagePeriodEndDate", end).await?;
+    } else {
+        sim_proxy.set_property("UsagePeriodEndDate", end).await?;
+        sim_proxy
+            .set_property("UsagePeriodStartDate", start)
+            .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    #[test]
+    fn period_is_the_whole_month() {
+        assert_eq!(
+            parse_period("2026-11").unwrap(),
+            (date(2026, 11, 1), date(2026, 11, 30))
+        );
+        // year rollover and leap years
+        assert_eq!(
+            parse_period("2026-12").unwrap(),
+            (date(2026, 12, 1), date(2026, 12, 31))
+        );
+        assert_eq!(parse_period("2024-02").unwrap().1, date(2024, 2, 29));
+        assert_eq!(parse_period("2026-02").unwrap().1, date(2026, 2, 28));
+    }
+
+    #[test]
+    fn invalid_periods_are_rejected() {
+        for value in [
+            "",
+            "2026",
+            "2026-",
+            "2026-1",
+            "2026-13",
+            "2026-00",
+            "26-11",
+            "20266-11",
+            "2026-11-01",
+            "2026/11",
+            "abcd-ef",
+            "+026-11",
+            "2026- 1",
+        ] {
+            assert!(parse_period(value).is_err(), "{value:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn write_order_satisfies_the_service_checks() {
+        let (cur_start, cur_end) = (date(2026, 11, 1), date(2026, 11, 30));
+
+        for target in ["2026-12", "2026-11", "2026-10", "2027-03", "2020-01"] {
+            let (start, end) = parse_period(target).unwrap();
+
+            // Replay the two checks of the service for the chosen order.
+            let (mut s, mut e) = (cur_start, cur_end);
+            let order = if start_first(start, cur_end) {
+                [true, false]
+            } else {
+                [false, true]
+            };
+            for write_start in order {
+                if write_start {
+                    assert!(start <= e, "{target}: start {start} rejected, end is {e}");
+                    s = start;
+                } else {
+                    assert!(end >= s, "{target}: end {end} rejected, start is {s}");
+                    e = end;
+                }
+            }
+            assert_eq!((s, e), (start, end));
+        }
+    }
 }

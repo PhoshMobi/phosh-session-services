@@ -15,7 +15,7 @@ phosh-wwan-common = { path = "common" }
 
 [dependencies.tokio]
 default-features = false
-features = ["fs", "macros", "rt", "sync", "time"]
+features = ["fs", "macros", "rt", "signal", "sync", "time"]
 version = "1.49"
 
 [dependencies.zbus]

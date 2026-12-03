@@ -190,6 +190,25 @@ impl Database {
         Ok(())
     }
 
+    pub fn set_threshold_notified(&self, iccid: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("Failed to acquire database lock");
+        conn.execute(
+            "UPDATE sim_settings SET threshold_notified = 1 WHERE iccid = ?1",
+            [iccid],
+        )?;
+        Ok(())
+    }
+
+    /// Reaching the limit implies reaching threshold, so this marks both as notified.
+    pub fn set_limit_notified(&self, iccid: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("Failed to acquire database lock");
+        conn.execute(
+            "UPDATE sim_settings SET threshold_notified = 1, limit_notified = 1 WHERE iccid = ?1",
+            [iccid],
+        )?;
+        Ok(())
+    }
+
     pub fn insert_or_update_sim(&self, sim: &Sim) -> Result<()> {
         let conn = self.conn.lock().expect("Failed to acquire database lock");
 

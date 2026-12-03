@@ -3,9 +3,11 @@ name = "wwanctl"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
-log = "0.4.32"
-chrono = "0.4.45"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap = { version = "4.6", features = ["derive"] }
 phosh-wwan-common = { path = "../../phosh-wwan-monitor/common" }
 
@@ -16,5 +18,5 @@ version = "5.15"
 
 [dependencies.tokio]
 default-features = false
-features = ["fs", "macros", "rt", "sync", "time"]
+features = ["macros", "rt"]
 version = "1.49"
