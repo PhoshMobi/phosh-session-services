@@ -3,8 +3,7 @@
 
 use log::{trace, warn};
 use serde::Deserialize;
-use zbus::{Connection, Result, proxy};
-use zvariant::{OwnedObjectPath, Type};
+use zbus::{Connection, OwnedObjectPath, Result, Type, proxy};
 
 use crate::updater::{UpdateError, UpdateInfo};
 
@@ -88,8 +87,8 @@ impl Sysupdate1UpdateChecker {
 
         let targets = match sysupdate.list_targets().await {
             Err(e) => {
-                if let zbus::Error::MethodError(name, _, _) = &e
-                    && name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown"
+                if let zbus::Error::FDO(err) = &e
+                    && matches!(err.as_ref(), zbus::fdo::Error::ServiceUnknown(_))
                 {
                     return Err(UpdateError::NotSupported(
                         "org.freedesktop.sysupdate1".into(),
@@ -128,7 +127,7 @@ impl Sysupdate1UpdateChecker {
         }
 
         let proxy = Sysupdate1TargetProxy::builder(&self.conn)
-            .path(&target.path)?
+            .path(&target.path)
             .build()
             .await?;
 

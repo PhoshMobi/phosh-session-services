@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_lite::stream::StreamExt;
 use log::{debug, trace};
-use zbus::zvariant::Value;
-use zbus::{Connection, Result, proxy};
+use zbus::{Connection, Result, Variant, proxy};
 
 const DEFAULT_TIMEOUT_MS: i32 = 5000;
 
@@ -26,7 +25,7 @@ trait Notification {
         summary: &str,
         body: &str,
         actions: &[&str],
-        hints: HashMap<&str, &Value<'_>>,
+        hints: HashMap<&str, &Variant<'_>>,
         expire_timeout: i32,
     ) -> zbus::Result<u32>;
 
@@ -113,8 +112,8 @@ impl NotiManager {
     ) -> Result<u32> {
         let proxy = NotificationProxy::new(&self.conn).await?;
         let mut hints = HashMap::new();
-        hints.insert("urgency", &Value::U8(1));
-        let s = Value::from(self.app_id.as_str());
+        hints.insert("urgency", &Variant::U8(1));
+        let s = Variant::from(self.app_id.as_str());
         hints.insert("desktop-entry", &s);
         let replaces_id = replaces_id.unwrap_or(0);
 

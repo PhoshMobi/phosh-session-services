@@ -9,8 +9,7 @@
 use std::collections::HashMap;
 
 use zbus::fdo::ManagedObjects;
-use zbus::proxy;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant, proxy};
 
 #[proxy(
     interface = "org.freedesktop.DBus.ObjectManager",
@@ -23,7 +22,7 @@ pub(crate) trait ObjectManager {
     fn interfaces_added(
         &self,
         object_path: OwnedObjectPath,
-        interfaces_and_properties: HashMap<String, HashMap<String, OwnedValue>>,
+        interfaces_and_properties: HashMap<String, HashMap<String, OwnedVariant>>,
     ) -> zbus::Result<()>;
     #[zbus(signal)]
     fn interfaces_removed(

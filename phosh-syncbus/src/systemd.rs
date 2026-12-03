@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use zbus::proxy;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Type, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Type, Variant};
 
-#[derive(Deserialize, Serialize, Type, Value, OwnedValue, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Type, Variant, OwnedVariant, Clone, Debug, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 #[zvariant(signature = "s", rename_all = "kebab-case")]
 pub enum ActiveState {
@@ -25,7 +25,7 @@ pub trait Unit {
     fn active_state(&self) -> zbus::Result<ActiveState>;
 }
 
-#[derive(Deserialize, Serialize, Type, Value, Clone)]
+#[derive(Deserialize, Serialize, Type, Variant, Clone)]
 #[serde(rename_all = "kebab-case")]
 #[zvariant(signature = "s", rename_all = "kebab-case")]
 pub enum Mode {

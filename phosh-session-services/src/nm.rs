@@ -3,8 +3,7 @@
 
 use futures_lite::stream::StreamExt;
 use log::{debug, trace, warn};
-use zbus::zvariant::OwnedObjectPath;
-use zbus::{Connection, Result};
+use zbus::{Connection, OwnedObjectPath, Result};
 
 use crate::proxies::{
     ActiveConnectionProxy, DeviceProxy, ModemProxy, NetworkManagerProxy, SimProxy,
@@ -124,9 +123,7 @@ impl NetworkManager {
         if primary_path.as_str().is_empty() || primary_path.as_str() == "/" {
             return (None, None);
         }
-        let Ok(builder) = ActiveConnectionProxy::builder(&self.conn).path(primary_path) else {
-            return (None, None);
-        };
+        let builder = ActiveConnectionProxy::builder(&self.conn).path(primary_path);
         let Ok(active) = builder.build().await else {
             return (None, None);
         };
@@ -136,9 +133,7 @@ impl NetworkManager {
         let Some(device_path) = devices.first() else {
             return (None, None);
         };
-        let Ok(builder) = DeviceProxy::builder(&self.conn).path(device_path) else {
-            return (None, None);
-        };
+        let builder = DeviceProxy::builder(&self.conn).path(device_path);
         let Ok(device) = builder.build().await else {
             return (None, None);
         };
@@ -156,7 +151,7 @@ impl NetworkManager {
         }
 
         let modem = ModemProxy::builder(&self.conn)
-            .path(modem_path.as_str())?
+            .path(modem_path.as_str())
             .build()
             .await?;
 
@@ -166,7 +161,7 @@ impl NetworkManager {
         }
 
         let sim = SimProxy::builder(&self.conn)
-            .path(sim_path.as_str())?
+            .path(sim_path.as_str())
             .build()
             .await?;
 
@@ -183,8 +178,8 @@ impl NetworkManager {
         let nm = NetworkManagerProxy::new(&self.conn).await?;
 
         let props = zbus::fdo::PropertiesProxy::builder(&self.conn)
-            .destination("org.freedesktop.NetworkManager")?
-            .path(nm.inner().path())?
+            .destination("org.freedesktop.NetworkManager")
+            .path(nm.inner().path())
             .build()
             .await?;
 

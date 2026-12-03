@@ -8,8 +8,7 @@
 
 use std::collections::HashMap;
 
-use zbus::{Connection, Result, proxy};
-use zvariant::Value;
+use zbus::{Connection, Result, Variant, proxy};
 
 #[proxy(
     interface = "org.gtk.Actions",
@@ -20,8 +19,8 @@ trait GtkActions {
     async fn activate(
         &self,
         action_name: &str,
-        parameter: Vec<Value<'_>>,
-        platform_data: HashMap<String, Value<'_>>,
+        parameter: Vec<Variant<'_>>,
+        platform_data: HashMap<String, Variant<'_>>,
     ) -> zbus::Result<()>;
 }
 
@@ -45,8 +44,8 @@ impl MobileSettingsPanel {
     /// Will return `Err` if the `DBus` calls fail
     pub async fn open_panel(&self, panel: &str, subpage: Option<&str>) -> Result<()> {
         let parameter = match subpage {
-            Some(subpage) => vec![Value::from((panel, vec![subpage]))],
-            None => vec![Value::from((panel, Vec::<Value<'_>>::new()))],
+            Some(subpage) => vec![Variant::from((panel, vec![subpage]))],
+            None => vec![Variant::from((panel, Vec::<Variant<'_>>::new()))],
         };
 
         let proxy = GtkActionsProxy::new(&self.conn).await?;

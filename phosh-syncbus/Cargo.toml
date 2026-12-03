@@ -30,7 +30,7 @@ version = "1.0"
 
 [dependencies.tokio]
 default-features = false
-features = ["fs", "macros", "process", "rt", "sync", "time"]
+features = ["fs", "macros", "process", "rt", "rt-multi-thread", "sync", "time"]
 version = "1.49"
 
 [dependencies.tracing]
@@ -46,5 +46,5 @@ version = "2.5"
 
 [dependencies.zbus]
 default-features = false
-features = ["tokio"]
-version = "5.13"
+features = ["tokio", "proxy", "service", "object-manager"]
+version = "6.0"

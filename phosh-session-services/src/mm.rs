@@ -11,9 +11,7 @@ use std::collections::HashMap;
 use futures_lite::{Stream, StreamExt, stream};
 use log::info;
 use zbus::fdo::ManagedObjects;
-use zbus::message::Type;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use zbus::{Connection, MatchRule, MessageStream, Result};
+use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Result, message};
 
 use crate::proxies::{ModemProxy, ObjectManagerProxy, SimProxy};
 
@@ -99,7 +97,7 @@ impl ModemManager {
 
     async fn modem(&self, path: &OwnedObjectPath) -> Result<ModemInfo> {
         let proxy = ModemProxy::builder(&self.conx)
-            .path(path.clone())?
+            .path(path.clone())
             .build()
             .await?;
 
@@ -125,7 +123,7 @@ impl ModemManager {
     /// Will return `Err` if the modem or any SIM property cannot be read
     pub async fn sims(&self, modem_path: &OwnedObjectPath) -> Result<Vec<SimInfo>> {
         let modem = ModemProxy::builder(&self.conx)
-            .path(modem_path.clone())?
+            .path(modem_path.clone())
             .build()
             .await?;
 
@@ -141,7 +139,7 @@ impl ModemManager {
                 u32::try_from(index + 1).map_err(|e| zbus::Error::Failure(e.to_string()))?;
 
             let sim = SimProxy::builder(&self.conx)
-                .path(slot.clone())?
+                .path(slot.clone())
                 .build()
                 .await?;
 
@@ -216,12 +214,12 @@ impl ModemManager {
             });
 
         let rule = MatchRule::builder()
-            .msg_type(Type::Signal)
-            .sender(MM_SERVICE)?
-            .interface("org.freedesktop.DBus.Properties")?
-            .member("PropertiesChanged")?
-            .path_namespace(MODEM_PATH_NAMESPACE)?
-            .build();
+            .msg_type(message::Type::Signal)
+            .sender(MM_SERVICE)
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged")
+            .path_namespace(MODEM_PATH_NAMESPACE)
+            .build()?;
         let changed = MessageStream::for_match_rule(rule, &self.conx, None)
             .await?
             .filter_map(|msg| {
@@ -229,7 +227,7 @@ impl ModemManager {
                 let path = OwnedObjectPath::from(msg.header().path()?.to_owned());
                 let (interface, changed, invalidated): (
                     String,
-                    HashMap<String, OwnedValue>,
+                    HashMap<String, OwnedVariant>,
                     Vec<String>,
                 ) = msg.body().deserialize().ok()?;
 

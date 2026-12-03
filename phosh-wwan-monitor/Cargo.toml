@@ -15,13 +15,13 @@ phosh-wwan-common = { path = "common" }
 
 [dependencies.tokio]
 default-features = false
-features = ["fs", "macros", "rt", "signal", "sync", "time"]
+features = ["fs", "macros", "rt", "rt-multi-thread", "signal", "sync", "time"]
 version = "1.49"
 
 [dependencies.zbus]
 default-features = false
-features = ["tokio"]
-version = "5.15"
+features = ["tokio", "proxy", "service", "object-manager"]
+version = "6.0"
 
 [dependencies.rusqlite]
 version = "0.38.0"

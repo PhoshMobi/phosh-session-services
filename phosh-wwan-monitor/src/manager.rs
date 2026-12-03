@@ -140,7 +140,7 @@ impl Manager {
 
         tracing::info!("Requesting bus name: {BUS_NAME}");
         // Fail if we can't acquire the bus name
-        cnx.request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into())
+        cnx.request_name_with_flags(BUS_NAME, RequestNameFlags::DO_NOT_QUEUE)
             .await?;
 
         tracing::info!("WWAN service is ready.");

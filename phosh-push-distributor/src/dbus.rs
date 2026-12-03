@@ -8,8 +8,7 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use log::warn;
-use zbus::zvariant::{OwnedValue, Value};
-use zbus::{fdo, interface};
+use zbus::{OwnedVariant, Variant, fdo, interface};
 
 use crate::distributor::{Distributor, RegisterError};
 use crate::provider::RegisterRequest;
@@ -17,7 +16,10 @@ use crate::provider::RegisterRequest;
 pub const BUS_NAME: &str = "org.unifiedpush.Distributor.phosh";
 pub const PATH: &str = "/org/unifiedpush/Distributor";
 
-fn string_arg<S: BuildHasher>(args: &HashMap<String, OwnedValue, S>, key: &str) -> Option<String> {
+fn string_arg<S: BuildHasher>(
+    args: &HashMap<String, OwnedVariant, S>,
+    key: &str,
+) -> Option<String> {
     args.get(key)?
         .downcast_ref::<&str>()
         .ok()
@@ -27,7 +29,7 @@ fn string_arg<S: BuildHasher>(args: &HashMap<String, OwnedValue, S>, key: &str) 
 /// Parse the `a{sv}` argument of `Register`.
 #[must_use]
 pub fn parse_register<S: BuildHasher>(
-    args: &HashMap<String, OwnedValue, S>,
+    args: &HashMap<String, OwnedVariant, S>,
 ) -> Option<RegisterRequest> {
     Some(RegisterRequest {
         token: string_arg(args, "token")?,
@@ -39,15 +41,15 @@ pub fn parse_register<S: BuildHasher>(
 
 /// Build the `a{sv}` reply of `Register`.
 #[must_use]
-pub fn register_reply(failure: Option<&RegisterError>) -> HashMap<String, Value<'static>> {
+pub fn register_reply(failure: Option<&RegisterError>) -> HashMap<String, Variant<'static>> {
     let mut reply = HashMap::new();
     match failure {
         None => {
-            reply.insert("success".into(), Value::from("REGISTRATION_SUCCEEDED"));
+            reply.insert("success".into(), Variant::from("REGISTRATION_SUCCEEDED"));
         }
         Some(error) => {
-            reply.insert("success".into(), Value::from("REGISTRATION_FAILED"));
-            reply.insert("reason".into(), Value::from(error.reason()));
+            reply.insert("success".into(), Variant::from("REGISTRATION_FAILED"));
+            reply.insert("reason".into(), Variant::from(error.reason()));
         }
     }
     reply
@@ -68,8 +70,8 @@ impl DistributorInterface {
 impl DistributorInterface {
     async fn register(
         &self,
-        args: HashMap<String, OwnedValue>,
-    ) -> fdo::Result<HashMap<String, Value<'static>>> {
+        args: HashMap<String, OwnedVariant>,
+    ) -> fdo::Result<HashMap<String, Variant<'static>>> {
         let request = parse_register(&args)
             .ok_or_else(|| fdo::Error::InvalidArgs("token and service are required".into()))?;
         let token = request.token.clone();
@@ -94,8 +96,8 @@ impl DistributorInterface {
 
     async fn unregister(
         &self,
-        args: HashMap<String, OwnedValue>,
-    ) -> fdo::Result<HashMap<String, Value<'static>>> {
+        args: HashMap<String, OwnedVariant>,
+    ) -> fdo::Result<HashMap<String, Variant<'static>>> {
         let token = string_arg(&args, "token")
             .ok_or_else(|| fdo::Error::InvalidArgs("token is required".into()))?;
         self.distributor.unregister(&token).await;
