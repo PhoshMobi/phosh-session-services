@@ -31,7 +31,7 @@ services = [
   [
     'phosh-wwan-monitor',
     'mobi.phosh.Wwan',
-    'A D-Bus server for Wwan data usage monitoring',
+    'Wwan Data Usage Monitor',
     'dbus',
   ],
 ]
