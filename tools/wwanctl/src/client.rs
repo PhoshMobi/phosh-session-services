@@ -237,7 +237,7 @@ impl<'a> WwanClient<'a> {
                 "Disable on limit : {}",
                 if disable_mobile_data { "Yes" } else { "No" }
             );
-            println!("Period start  Date    : {period_start}");
+            println!("Period start Date     : {period_start}");
             println!("Period end Date       : {period_end}");
 
             return Ok(());
