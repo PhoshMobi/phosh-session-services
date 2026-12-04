@@ -1784,7 +1784,6 @@ dependencies = [
  "async-channel",
  "clap",
  "futures-lite",
- "futures-util",
  "gettext-rs",
  "log",
  "phosh-session-services",
