@@ -9,11 +9,13 @@ workspace = true
 [features]
 default = ["systemd-dbus-sysupdate1"]
 
+# Check updates via DBus
 systemd-dbus-sysupdate1 = []
+# Check updates via varlink
+systemd-varlink-sysupdate = ["dep:zlink"]
+
 # Use session but for easy testing
 systemd-dbus-sysupdate1-session = []
-# For systemd v262
-#systemd-varlink-sysupdate = []
 
 [dependencies]
 async-channel = "2.5.0"
@@ -26,6 +28,7 @@ rand = { version = "0.10.1", features = ["thread_rng"] }
 serde = "1.0.228"
 serde_json = "1.0.150"
 tracing-subscriber= { version = "0.3", features = ["env-filter"] }
+zlink = { version = "0.9", optional = true, default-features = false, features = ["tokio", "proxy", "tracing"] }
 
 [dependencies.tokio]
 default-features = false
@@ -36,3 +39,7 @@ version = "1.49"
 default-features = false
 features = ["tokio"]
 version = "6.0"
+
+[dev-dependencies.tokio]
+features = ["io-util", "net"]
+version = "1.49"
