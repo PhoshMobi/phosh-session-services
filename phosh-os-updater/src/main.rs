@@ -68,7 +68,7 @@ impl Service {
         Ok(Self {
             nm: network_manager,
             noti_manager: noti::NotiManager::new(app_id).await?,
-            update_checker: UpdateChecker::new().await?,
+            update_checker: UpdateChecker::new(),
             noti_id: None,
             update: None,
             conn_state: ConnectionState::default(),

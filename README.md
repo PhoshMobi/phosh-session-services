@@ -98,12 +98,7 @@ prefix
 ## Phosh OS Updater
 
 phosh-os-updater indicates when new OS updates are available. It uses
-`org.freedesktop.sysupdate1` for that. It can use the varlink API present
-in systemd v262 and later via:
-
-```sh
-cargo build -p phosh-os-updater --features systemd-varlink-sysupdate
-```
+the varlink API present in systemd v262 and later for that.
 
 You can use [`RUST_LOG`][] to configure logging. For example, to
 enable trace logging for only our modules use:

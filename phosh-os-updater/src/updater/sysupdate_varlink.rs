@@ -106,11 +106,8 @@ pub struct SysupdateVarlinkUpdateChecker {
 
 impl SysupdateVarlinkUpdateChecker {
     /// # Errors
-    ///
-    /// Never fails (but it's the impl's signature)
-    #[allow(clippy::unused_async)]
-    pub async fn new() -> Result<Self, UpdateError> {
-        Ok(Self::with_address(SYSUPDATE_ADDRESS))
+    pub fn new() -> Self {
+        Self::with_address(SYSUPDATE_ADDRESS)
     }
 
     fn with_address(addr: impl Into<PathBuf>) -> Self {
