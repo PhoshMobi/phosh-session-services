@@ -49,7 +49,7 @@ lint:
   extends: .rustdeps
   script:
     - CARGO_HOME=build/cargo cargo fmt --all --check
-    - CARGO_HOME=build/cargo cargo clippy --target-dir build/target --workspace --no-deps -- -D warnings
+    - CARGO_HOME=build/cargo cargo clippy --target-dir build/target --workspace --no-deps -- -Dclippy::pedantic -D warnings
 
 build:
   stage: build
