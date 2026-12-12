@@ -104,8 +104,15 @@ pub struct SysupdateVarlinkUpdateChecker {
     address: PathBuf,
 }
 
+impl Default for SysupdateVarlinkUpdateChecker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SysupdateVarlinkUpdateChecker {
     /// # Errors
+    #[must_use]
     pub fn new() -> Self {
         Self::with_address(SYSUPDATE_ADDRESS)
     }
