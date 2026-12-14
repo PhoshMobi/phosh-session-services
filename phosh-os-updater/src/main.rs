@@ -62,13 +62,13 @@ struct Service {
 }
 
 impl Service {
-    pub async fn new(app_id: &str) -> zbus::Result<Self> {
+    pub async fn new(app_id: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let network_manager = nm::NetworkManager::new().await?;
 
         Ok(Self {
             nm: network_manager,
             noti_manager: noti::NotiManager::new(app_id).await?,
-            update_checker: UpdateChecker::new().await?,
+            update_checker: UpdateChecker::new(),
             noti_id: None,
             update: None,
             conn_state: ConnectionState::default(),
@@ -194,7 +194,7 @@ fn i18n_init() {
 }
 
 #[tokio::main]
-async fn main() -> zbus::Result<()> {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     i18n_init();

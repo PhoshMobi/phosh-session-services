@@ -13,16 +13,17 @@ pub fn format_bytes(bytes: i64) -> String {
     const MIB: f64 = KIB * 1024.0;
     const GIB: f64 = MIB * 1024.0;
 
-    let bytes = bytes as f64;
+    #[allow(clippy::cast_precision_loss)]
+    let fbytes = bytes as f64;
 
-    if bytes >= GIB {
-        format!("{:.2} GiB", bytes / GIB)
-    } else if bytes >= MIB {
-        format!("{:.2} MiB", bytes / MIB)
-    } else if bytes >= KIB {
-        format!("{:.2} KiB", bytes / KIB)
+    if fbytes >= GIB {
+        format!("{:.2} GiB", fbytes / GIB)
+    } else if fbytes >= MIB {
+        format!("{:.2} MiB", fbytes / MIB)
+    } else if fbytes >= KIB {
+        format!("{:.2} KiB", fbytes / KIB)
     } else {
-        format!("{} B", bytes as i64)
+        format!("{bytes} B")
     }
 }
 
