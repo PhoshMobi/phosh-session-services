@@ -5,6 +5,7 @@ default-members = [
     "phosh-push-distributor",
     "phosh-syncbus",
     "phosh-wwan-monitor",
+    "tools/phosh-osupdate-ctl",
     "tools/phosh-wwan-ctl",
 ]
 
@@ -16,6 +17,7 @@ members = [
     "phosh-syncbus",
     "phosh-wwan-monitor",
     "phosh-wwan-monitor/common",
+    "tools/phosh-osupdate-ctl",
     "tools/phosh-wwan-ctl",
 ]
 

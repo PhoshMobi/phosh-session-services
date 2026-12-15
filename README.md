@@ -109,6 +109,8 @@ busctl --user get-property mobi.phosh.OsUpdater /mobi/phosh/OsUpdater mobi.phosh
 busctl --user call mobi.phosh.OsUpdater /mobi/phosh/OsUpdater mobi.phosh.OsUpdater ListFeatures
 ```
 
+or use `phosh-osupdate-ctl status` and `phosh-osupdate-ctl features`.
+
 You can use [`RUST_LOG`][] to configure logging. For example, to
 enable trace logging for only our modules use:
 

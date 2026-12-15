@@ -1835,6 +1835,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "phosh-osupdate-ctl"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "phosh-push-distributor"
 version = "0.3.0"
 dependencies = [

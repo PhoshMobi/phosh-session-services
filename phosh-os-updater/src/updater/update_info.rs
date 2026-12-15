@@ -9,7 +9,7 @@ pub struct UpdateInfo {
     pub description: String,
 }
 
-/// A feature of the host (e.g. BengalOS dev or waydroid sysexts)
+/// A feature of the host (e.g. `BengalOS` dev or waydroid sysexts)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feature {
     pub id: String,
