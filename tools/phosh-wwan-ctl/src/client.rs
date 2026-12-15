@@ -169,7 +169,7 @@ impl<'a> WwanClient<'a> {
 
         Err(zbus::Error::Failure(format!(
             "SIM with ICCID '{requested_iccid}' not found. \
-            Use 'wwanctl list sim' to see available SIMs."
+            Use 'phosh-wwan-ctl list sim' to see available SIMs."
         )))
     }
 

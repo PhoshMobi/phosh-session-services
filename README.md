@@ -143,7 +143,7 @@ busctl --user call mobi.phosh.Wwan /mobi/phosh/Wwan org.freedesktop.DBus.ObjectM
 busctl --user introspect mobi.phosh.Wwan /mobi/phosh/Wwan/Sim/<iccid>
 ```
 
-or use `wwanctl`.
+or use `phosh-wwan-ctl`.
 
 You can use [`RUST_LOG`][] to configure logging:
 

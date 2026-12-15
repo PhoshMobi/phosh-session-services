@@ -1,4 +1,4 @@
-usr/bin/wwanctl
+usr/bin/phosh-wwan-ctl
 usr/lib/systemd/user/*.service
 usr/libexec/*
 usr/share/applications/*.desktop
