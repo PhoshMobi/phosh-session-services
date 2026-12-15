@@ -100,6 +100,15 @@ prefix
 phosh-os-updater indicates when new OS updates are available. It uses
 the varlink API present in systemd v262 and later for that.
 
+It exports the `mobi.phosh.OsUpdater` interface at `/mobi/phosh/OsUpdater`
+to inform clients about availble OS updates and features:
+
+```sh
+busctl --user introspect mobi.phosh.OsUpdater /mobi/phosh/OsUpdater
+busctl --user get-property mobi.phosh.OsUpdater /mobi/phosh/OsUpdater mobi.phosh.OsUpdater UpdateVersion
+busctl --user call mobi.phosh.OsUpdater /mobi/phosh/OsUpdater mobi.phosh.OsUpdater ListFeatures
+```
+
 You can use [`RUST_LOG`][] to configure logging. For example, to
 enable trace logging for only our modules use:
 

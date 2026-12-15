@@ -25,7 +25,7 @@ version = "1.49"
 
 [dependencies.zbus]
 default-features = false
-features = ["tokio"]
+features = ["tokio", "service"]
 version = "6.0"
 
 [dev-dependencies]
@@ -34,3 +34,8 @@ serde_json = "1.0.150"
 [dev-dependencies.tokio]
 features = ["io-util", "net"]
 version = "1.49"
+
+[dev-dependencies.zbus]
+default-features = false
+features = ["p2p"]
+version = "6.0"
