@@ -1835,6 +1835,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "phosh-osupdate-ctl"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "phosh-push-distributor"
 version = "0.3.0"
 dependencies = [
@@ -1867,6 +1876,17 @@ dependencies = [
 [[package]]
 name = "phosh-wwan-common"
 version = "0.3.0"
+
+[[package]]
+name = "phosh-wwan-ctl"
+version = "0.3.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "phosh-wwan-common",
+ "tokio",
+ "zbus",
+]
 
 [[package]]
 name = "phosh-wwan-monitor"
@@ -2975,6 +2995,7 @@ version = "1.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cefc03fd367c0c6d4305de1b312cf00248c4114f4a0418ce6a6af769e3b0bd9"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "serde_core",
  "wasm-bindgen",
@@ -3329,17 +3350,6 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
-name = "wwanctl"
-version = "0.3.0"
-dependencies = [
- "chrono",
- "clap",
- "phosh-wwan-common",
- "tokio",
- "zbus",
-]
 
 [[package]]
 name = "yoke"

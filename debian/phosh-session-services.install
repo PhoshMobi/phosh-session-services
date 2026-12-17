@@ -1,4 +1,5 @@
-usr/bin/wwanctl
+usr/bin/phosh-osupdate-ctl
+usr/bin/phosh-wwan-ctl
 usr/lib/systemd/user/*.service
 usr/libexec/*
 usr/share/applications/*.desktop

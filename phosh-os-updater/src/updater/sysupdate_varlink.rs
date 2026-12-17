@@ -12,13 +12,15 @@ use tokio::time::timeout;
 use zlink::tokio::unix;
 use zlink::{ReplyError, proxy, varlink_service};
 
-use crate::updater::{UpdateError, UpdateInfo};
+use crate::updater::{Feature, UpdateError, UpdateInfo};
 
 const SYSUPDATE_INTERFACE: &str = "io.systemd.SysUpdate";
 const SYSUPDATE_ADDRESS: &str = "/run/systemd/io.systemd.SysUpdate";
 
 // `CheckNew` checks on the remote site so give that some time:
 const CHECK_TIMEOUT: Duration = Duration::from_mins(1);
+// `ListFeatures` only reads local definition files:
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl From<zlink::Error> for UpdateError {
     fn from(err: zlink::Error) -> Self {
@@ -34,6 +36,30 @@ struct HostTarget {
 #[derive(Debug, Deserialize)]
 struct CheckNewReply {
     available: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FeatureReply {
+    id: String,
+    description: Option<String>,
+    documentation: Option<Vec<String>>,
+    enabled: bool,
+}
+
+impl From<FeatureReply> for Feature {
+    fn from(f: FeatureReply) -> Self {
+        Self {
+            id: f.id,
+            description: f.description.unwrap_or_default(),
+            documentation: f.documentation.unwrap_or_default(),
+            enabled: f.enabled,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ListFeaturesReply {
+    features: Vec<FeatureReply>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +94,10 @@ trait SysUpdateProxy {
         target: HostTarget,
     ) -> zlink::Result<Result<CheckNewReply, SysUpdateError>>;
     async fn list_targets(&mut self) -> zlink::Result<Result<ListTargetsReply, SysUpdateError>>;
+    async fn list_features(
+        &mut self,
+        target: HostTarget,
+    ) -> zlink::Result<Result<ListFeaturesReply, SysUpdateError>>;
 }
 
 /// Is there a usable sysupdate varlink service
@@ -100,6 +130,7 @@ fn map_error(err: zlink::Error) -> UpdateError {
     }
 }
 
+#[derive(Clone)]
 pub struct SysupdateVarlinkUpdateChecker {
     address: PathBuf,
 }
@@ -117,7 +148,8 @@ impl SysupdateVarlinkUpdateChecker {
         Self::with_address(SYSUPDATE_ADDRESS)
     }
 
-    fn with_address(addr: impl Into<PathBuf>) -> Self {
+    #[must_use]
+    pub fn with_address(addr: impl Into<PathBuf>) -> Self {
         Self {
             address: addr.into(),
         }
@@ -130,6 +162,42 @@ impl SysupdateVarlinkUpdateChecker {
         timeout(CHECK_TIMEOUT, self.check_host())
             .await
             .map_err(|_| UpdateError::Failed("sysupdate check timed out".into()))?
+    }
+
+    /// Features of the host sorted by id.
+    ///
+    /// # Errors
+    ///
+    /// Will return `Err` if the Varlink call fails
+    pub async fn list_features(&self) -> Result<Vec<Feature>, UpdateError> {
+        timeout(LOCAL_TIMEOUT, self.list_host_features())
+            .await
+            .map_err(|_| UpdateError::Failed("sysupdate list features timed out".into()))?
+    }
+
+    async fn list_host_features(&self) -> Result<Vec<Feature>, UpdateError> {
+        trace!("Connecting to socket…");
+        let mut conn = unix::connect(&self.address).await.map_err(map_error)?;
+
+        let features = match conn
+            .list_features(HostTarget { class: "host" })
+            .await
+            .map_err(map_error)?
+        {
+            Ok(reply) => reply.features,
+            // No definitions for the host: no features
+            Err(SysUpdateError::NoSuchTarget) => {
+                debug!("No host target");
+                return Ok(Vec::new());
+            }
+            Err(err) => {
+                return Err(UpdateError::Failed(format!("Can't ListFeatures: {err:?}")));
+            }
+        };
+
+        let mut features: Vec<Feature> = features.into_iter().map(Feature::from).collect();
+        features.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(features)
     }
 
     async fn check_host(&self) -> Result<Option<UpdateInfo>, UpdateError> {
@@ -330,6 +398,107 @@ mod tests {
         );
         assert!(matches!(
             checked(&mock).check_for_updates().await,
+            Err(UpdateError::Failed(_))
+        ));
+    }
+
+    fn feature(id: &str, description: &str, documentation: &[&str], enabled: bool) -> Feature {
+        Feature {
+            id: id.into(),
+            description: description.into(),
+            documentation: documentation.iter().map(ToString::to_string).collect(),
+            enabled,
+        }
+    }
+
+    #[tokio::test]
+    async fn list_features() {
+        let mock = serve("features", |_| {
+            json!({"parameters": {"features": [
+                {
+                    "id": "devel",
+                    "description": "Development tools",
+                    "documentation": ["https://example.com/devel", "man:devel(7)"],
+                    "appStream": ["https://example.com/devel.xml"],
+                    "enabled": false,
+                    "suggested": true,
+                    "transfers": ["devel-sysext"],
+                },
+                {"id": "waydroid", "documentation": [], "enabled": true},
+                {"id": "build", "description": "Build tools", "enabled": true},
+            ]}})
+        });
+
+        assert_eq!(
+            checked(&mock).list_features().await.unwrap(),
+            vec![
+                feature("build", "Build tools", &[], true),
+                // Empty and omitted fields are the same
+                feature(
+                    "devel",
+                    "Development tools",
+                    &["https://example.com/devel", "man:devel(7)"],
+                    false
+                ),
+                feature("waydroid", "", &[], true),
+            ]
+        );
+        assert_eq!(
+            mock.requests.lock().unwrap()[0],
+            json!({
+                "method": "io.systemd.SysUpdate.ListFeatures",
+                "parameters": {"target": {"class": "host"}},
+            })
+        );
+    }
+
+    // systemd v262 reports `appStream` as a string
+    // See systemd 322e8c1bd2 ("sysupdate: Allow multiple AppStream catalog URLs for features")
+    #[tokio::test]
+    async fn list_features_v262() {
+        let mock = serve("features262", |_| {
+            json!({"parameters": {"features": [
+                {
+                    "id": "tools",
+                    "documentation": ["https://example.com/tools"],
+                    "appStream": "https://example.com/tools.xml",
+                    "enabled": true,
+                },
+            ]}})
+        });
+
+        assert_eq!(
+            checked(&mock).list_features().await.unwrap(),
+            vec![feature("tools", "", &["https://example.com/tools"], true)]
+        );
+    }
+
+    #[tokio::test]
+    async fn list_features_no_such_target() {
+        let mock = serve(
+            "features-notarget",
+            |_| json!({"error": "io.systemd.SysUpdate.NoSuchTarget"}),
+        );
+        assert!(checked(&mock).list_features().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_features_missing_socket_is_unsupported() {
+        let checker = SysupdateVarlinkUpdateChecker::with_address("/nonexistent/sysupdate.sock");
+        assert!(matches!(
+            checker.list_features().await,
+            Err(UpdateError::NotSupported(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn list_features_unknown_error_is_failure() {
+        let mock = serve(
+            "features-unknown",
+            |_| json!({"error": "io.systemd.SysUpdate.Bogus"}),
+        );
+        assert!(matches!(
+            checked(&mock).list_features().await,
             Err(UpdateError::Failed(_))
         ));
     }

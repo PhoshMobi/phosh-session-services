@@ -17,10 +17,10 @@ const WWAN_SERVICE: &str = "mobi.phosh.Wwan";
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "wwanctl",
+    name = "phosh-wwan-ctl",
     version,
     about = "Monitor and configure mobile data usage",
-    long_about = "wwanctl is a command-line tool for inspecting mobile data usage \
+    long_about = "phosh-wwan-ctl is a command-line tool for inspecting mobile data usage \
                  and configuring per-SIM usage limits, alerts, and usage periods."
 )]
 struct Args {

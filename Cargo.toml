@@ -5,7 +5,8 @@ default-members = [
     "phosh-push-distributor",
     "phosh-syncbus",
     "phosh-wwan-monitor",
-    "tools/wwanctl",
+    "tools/phosh-osupdate-ctl",
+    "tools/phosh-wwan-ctl",
 ]
 
 members = [
@@ -16,7 +17,8 @@ members = [
     "phosh-syncbus",
     "phosh-wwan-monitor",
     "phosh-wwan-monitor/common",
-    "tools/wwanctl",
+    "tools/phosh-osupdate-ctl",
+    "tools/phosh-wwan-ctl",
 ]
 
 resolver = "3"

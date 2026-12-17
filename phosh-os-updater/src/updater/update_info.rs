@@ -9,6 +9,16 @@ pub struct UpdateInfo {
     pub description: String,
 }
 
+/// A feature of the host (e.g. `BengalOS` dev or waydroid sysexts)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Feature {
+    pub id: String,
+    pub description: String,
+    /// URLs of the documentation
+    pub documentation: Vec<String>,
+    pub enabled: bool,
+}
+
 #[derive(Debug)]
 pub enum UpdateError {
     Failed(String),

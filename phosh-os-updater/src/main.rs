@@ -7,9 +7,11 @@ use clap::Parser;
 use gettextrs::{bind_textdomain_codeset, bindtextdomain, gettext, setlocale, textdomain};
 use log::{debug, info, trace, warn};
 use phosh_os_updater::config;
+use phosh_os_updater::manager::Manager;
 use phosh_os_updater::updater::{UpdateChecker, UpdateError, UpdateInfo};
 use phosh_session_services::{nm, noti, pms};
 use tokio::time::sleep;
+use zbus::object_server::InterfaceRef;
 
 #[derive(Debug, Clone, Copy)]
 struct ConnectionState {
@@ -56,6 +58,7 @@ struct Service {
     nm: nm::NetworkManager,
     noti_manager: noti::NotiManager,
     update_checker: UpdateChecker,
+    manager: InterfaceRef<Manager>,
     noti_id: Option<u32>,
     update: Option<UpdateInfo>,
     conn_state: ConnectionState,
@@ -64,11 +67,14 @@ struct Service {
 impl Service {
     pub async fn new(app_id: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let network_manager = nm::NetworkManager::new().await?;
+        let update_checker = UpdateChecker::new();
+        let manager = Manager::serve(update_checker.clone()).await?;
 
         Ok(Self {
             nm: network_manager,
             noti_manager: noti::NotiManager::new(app_id).await?,
-            update_checker: UpdateChecker::new(),
+            update_checker,
+            manager,
             noti_id: None,
             update: None,
             conn_state: ConnectionState::default(),
@@ -124,6 +130,14 @@ impl Service {
         Ok(())
     }
 
+    // Tell DBus clients about the current update state
+    async fn publish_update(&self) {
+        let version = self.update.as_ref().map(|u| u.version.as_str());
+        if let Err(err) = Manager::set_update(&self.manager, version).await {
+            warn!("Failed to publish update state: {err}");
+        }
+    }
+
     async fn maybe_notify_update(&mut self) -> std::result::Result<(), UpdateError> {
         if !self.conn_state.can_update() {
             trace!("No connection we should update over");
@@ -144,12 +158,14 @@ impl Service {
                 }
 
                 self.update = Some(update);
+                self.publish_update().await;
                 let _ = self.notify_update().await;
             }
 
             Ok(None) => {
                 debug!("No updates available");
                 self.update = None;
+                self.publish_update().await;
             }
 
             // Bubble up NotSupported so we can quit

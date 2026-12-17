@@ -1,5 +1,5 @@
 [package]
-name = "wwanctl"
+name = "phosh-wwan-ctl"
 version.workspace = true
 edition.workspace = true
 
