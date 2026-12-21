@@ -171,6 +171,15 @@ You can use [`RUST_LOG`][] to configure logging:
 RUST_LOG=phosh_wwan_monitor=debug phosh-wwan-monitor
 ```
 
+## i18n
+
+To regenerate the files for translation use
+
+```sh
+meson compile -C  _build phosh-session-services-pot
+meson compile -C  _build phosh-session-services-update-po
+```
+
 ## Getting in Touch
 
 Please use [`phosh.mobi`](https://matrix.to/#/#phosh:phosh.mobi) Matrix channel
