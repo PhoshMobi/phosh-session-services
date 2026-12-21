@@ -2,24 +2,11 @@
 
 A set of services to run in Phosh's session
 
-## Syncbus
+## Getting Started
 
-Syncbus is a D-Bus server for [Syncthing](https://syncthing.net/). It exposes
-few functionalities of Syncthing through D-Bus properties and methods.
-
-This server is based on the v2.0.0 of Syncthing [REST API](https://docs.syncthing.net/v2.0.0/dev/rest.html).
-
-### Prerequisites
-
-Syncbus requires a few runtime dependencies.
-
-1. Syncthing must be configured to be available via HTTP API.
-2. Systemd with a `syncthing.service` unit to manage Syncthing.
-
-### Getting Started
-
-Syncbus is written in Rust, so it needs standard Rust development setup. Meson
-is used as build system to help in configuring files.
+phosh-session-services are written in Rust, so they need a standard
+Rust development setup. Meson is used as build system to help in
+configuring files.
 
 First, setup and compile the project.
 
@@ -28,7 +15,29 @@ $ meson setup build
 $ meson compile build
 ```
 
-Then, run the server `phosh-syncbus`.
+## The Session services
+
+This project ships several session servies that are used within the
+Phosh project but may be useful to other projects too. These are the
+services:
+
+### Syncbus
+
+Syncbus is a D-Bus server for [Syncthing](https://syncthing.net/). It exposes
+few functionalities of Syncthing through D-Bus properties and methods.
+
+This server is based on the v2.0.0 of Syncthing [REST API](https://docs.syncthing.net/v2.0.0/dev/rest.html).
+
+#### Prerequisites
+
+Syncbus requires a few runtime dependencies.
+
+1. Syncthing must be configured to be available via HTTP API.
+2. Systemd with a `syncthing.service` unit to manage Syncthing.
+
+#### Getting Started
+
+To run the server from the sourc tree use:
 
 ```sh
 $ build/phosh-syncbus/phosh-syncbus
@@ -41,7 +50,7 @@ enable debug logging, use `RUST_LOG=debug`.
 $ RUST_LOG=debug build/phosh-syncbus/phosh-syncbus
 ```
 
-### Demo
+#### Demo
 
 Syncbus comes with a simple demo written in
 [Adwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/). It is meant to
@@ -64,7 +73,7 @@ $ build/phosh-syncbus/phosh-syncbus &
 $ build/demo/phosh-syncbus-demo
 ```
 
-### API
+#### API
 
 Please check [`docs/api.md`](./docs/api.md).
 
@@ -95,7 +104,7 @@ prefix
             └── mobi.phosh.syncbus.service
 ```
 
-## Phosh OS Updater
+### Phosh OS Updater
 
 phosh-os-updater indicates when new OS updates are available. It uses
 the varlink API present in systemd v262 and later for that.
@@ -118,7 +127,7 @@ enable trace logging for only our modules use:
 RUST_LOG=phosh_os_updater=trace,phosh_session_services=trace phosh-os-updater
 ```
 
-## Phosh Push Distributor
+### Phosh Push Distributor
 
 phosh-push-distributor distributes unified push notifications to
 clients using unified push. The main configuration file is at
@@ -140,7 +149,7 @@ You can use [`RUST_LOG`][] to configure logging:
 RUST_LOG=phosh_push_distributor=trace phosh-push-distributor
 ```
 
-## Phosh Wwan Monitor
+### Phosh Wwan Monitor
 
 The wwan monitor tracks mobile data usage and warns when hitting a limit. To
 introspect the DBus interface use
@@ -160,6 +169,15 @@ You can use [`RUST_LOG`][] to configure logging:
 
 ```sh
 RUST_LOG=phosh_wwan_monitor=debug phosh-wwan-monitor
+```
+
+## i18n
+
+To regenerate the files for translation use
+
+```sh
+meson compile -C  _build phosh-session-services-pot
+meson compile -C  _build phosh-session-services-update-po
 ```
 
 ## Getting in Touch

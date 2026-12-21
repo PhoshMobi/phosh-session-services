@@ -8,20 +8,58 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-06-25 20:20+0200\n"
-"PO-Creation-Date: 2026-06-25 20:20+0200\n"
+"POT-Creation-Date: 2026-12-21 12:57+0100\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"PO-Creation-Date: 2026-06-25 20:20+0200\n"
 
-#: phosh_os_updater/src/main.rs:81
+#: data/services.desktop.in:6
+msgid "OS Updates"
+msgstr "Betriebssystem-Aktualisierungen"
+
+#: data/services.desktop.in:11
+msgid "Unified-Push distributor"
+msgstr "Unified-Push Verteiler"
+
+#: data/services.desktop.in:16
+msgid "A D-Bus server for Syncthing."
+msgstr "Ein D-Bus Server für Syncthing"
+
+#: data/services.desktop.in:21
+msgid "Wwan Data Usage Monitor"
+msgstr "Überwachung der Mobilen Datennutzung"
+
+#: phosh-os-updater/src/main.rs:120
 #, rust-format
 msgid "Update to {} available"
 msgstr "Aktualisierung auf {} verfügbar"
 
-#: phosh_os_updater/src/main.rs:83
+#: phosh-os-updater/src/main.rs:122
 msgid "OS Update available"
 msgstr "OS Aktualisierung verfügbar"
+
+#: phosh-os-updater/src/main.rs:123
+msgid "Install Update"
+msgstr "Aktualisierung installieren"
+
+#: phosh-wwan-monitor/src/sampler.rs:217
+msgid "Mobile data usage threshold reached"
+msgstr "Schwelle für Mobile Datennutzung erreicht"
+
+#: phosh-wwan-monitor/src/sampler.rs:232
+msgid "Mobile data limit reached"
+msgstr "Grenze für Mobile Datennutzung erreicht"
+
+#: phosh-wwan-monitor/src/sampler.rs:264
+#, rust-format
+msgid "{usage} of {limit} used"
+msgstr ""
+
+#. translator: Label of a button that opens the WWAN panel
+#: phosh-wwan-monitor/src/sampler.rs:272
+msgid "Open"
+msgstr "Öffnen"

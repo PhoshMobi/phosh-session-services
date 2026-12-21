@@ -268,6 +268,7 @@ impl SampleWorker {
             .icon("network-cellular-signal-excellent-symbolic")
             .summary(summary)
             .body(body)
+            // translator: Label of a button that opens the WWAN panel
             .actions(vec!["open".to_string(), gettext("Open")]);
 
         match manager
