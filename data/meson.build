@@ -2,7 +2,7 @@ subdir('icons')
 
 install_subdir('interfaces', install_dir: dbus_dir)
 
-desktop_file_in = 'mobi.phosh.service.desktop.in'
+desktop_file_in_in = 'mobi.phosh.service.desktop.in.in'
 desktop_utils = find_program('desktop-file-validate', required: false)
 foreach service : services
   service_exe = service[0]
@@ -16,10 +16,18 @@ foreach service : services
   desktop_conf.set('icon', app_id)
   desktop_conf.set('name', name)
 
-  desktop_file = configure_file(
+  desktop_file_in = configure_file(
+    input: desktop_file_in_in,
+    output: f'@app_id@.desktop.in',
+    configuration: desktop_conf,
+  )
+
+  desktop_file = i18n.merge_file(
     input: desktop_file_in,
     output: f'@app_id@.desktop',
-    configuration: desktop_conf,
+    type: 'desktop',
+    po_dir: '../po',
+    install: true,
     install_dir: desktop_dir,
   )
 
