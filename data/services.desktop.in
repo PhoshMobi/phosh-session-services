@@ -2,12 +2,12 @@
 
 [phosh-os-updater]
 AppId=mobi.phosh.OsUpdater
-Name=Phosh OS Update Notifier
+Name=OS Updates
 Type=simple
 
 [phosh-push-distributor]
 AppId=org.unifiedpush.Distributor.phosh
-Name=Phosh Unified Push distributor
+Name=Unified-Push distributor
 Type=dbus
 
 [phosh-syncbus]
