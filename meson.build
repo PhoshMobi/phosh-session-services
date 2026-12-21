@@ -8,33 +8,24 @@ project(
 gnome = import('gnome')
 i18n = import('i18n')
 
-services = [
-  # service name / app-id / descriptive name / service type
-  [
-    'phosh-os-updater',
-    'mobi.phosh.OsUpdater',
-    'Phosh OS Update Notifier',
-    'simple',
-  ],
-  [
-    'phosh-push-distributor',
-    'org.unifiedpush.Distributor.phosh',
-    'Phosh Unified Push distributor',
-    'dbus',
-  ],
-  [
-    'phosh-syncbus',
-    'mobi.phosh.syncbus',
-    'A D-Bus server for Syncthing.',
-    'dbus',
-  ],
-  [
-    'phosh-wwan-monitor',
-    'mobi.phosh.Wwan',
-    'Wwan Data Usage Monitor',
-    'dbus',
-  ],
-]
+fs = import('fs')
+
+# service name / app-id / descriptive name / service type
+services = []
+foreach group : fs.read('data/services.desktop.in').split('\n[')
+  lines = group.strip().split('\n')
+  if not lines[0].endswith(']')
+    continue
+  endif
+  keys = {}
+  foreach line : lines
+    kv = line.split('=')
+    if kv.length() == 2
+      keys += {kv[0]: kv[1]}
+    endif
+  endforeach
+  services += [[lines[0].strip(']'), keys['AppId'], keys['Name'], keys['Type']]]
+endforeach
 
 server_exe_name = 'phosh-syncbus'
 push_distributor_exe_name = 'phosh-push-distributor'

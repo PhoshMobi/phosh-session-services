@@ -1,0 +1,21 @@
+# Used by meson.build and po translations.
+
+[phosh-os-updater]
+AppId=mobi.phosh.OsUpdater
+Name=Phosh OS Update Notifier
+Type=simple
+
+[phosh-push-distributor]
+AppId=org.unifiedpush.Distributor.phosh
+Name=Phosh Unified Push distributor
+Type=dbus
+
+[phosh-syncbus]
+AppId=mobi.phosh.syncbus
+Name=A D-Bus server for Syncthing.
+Type=dbus
+
+[phosh-wwan-monitor]
+AppId=mobi.phosh.Wwan
+Name=Wwan Data Usage Monitor
+Type=dbus
