@@ -1,7 +1,7 @@
 phosh-session-services 0.3.0
 ----------------------------
 Released November 2026
-* New service: Iniitial unified push distributor using ntfy
+* New service: Initial unified push distributor using ntfy
 * os-update-service: Don't show notification on metered connections
 * Issues fixed:
 * Contributors:

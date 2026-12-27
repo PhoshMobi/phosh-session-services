@@ -7,11 +7,14 @@ use clap::Parser;
 use gettextrs::{bind_textdomain_codeset, bindtextdomain, gettext, setlocale, textdomain};
 use log::{debug, info, trace, warn};
 use phosh_os_updater::config;
-use phosh_os_updater::manager::Manager;
+use phosh_os_updater::manager::{BLOCKER_METERED, CheckRequest, Manager};
 use phosh_os_updater::updater::{UpdateChecker, UpdateError, UpdateInfo};
 use phosh_session_services::{nm, noti, pms};
 use tokio::time::sleep;
 use zbus::object_server::InterfaceRef;
+
+// Max time a client waits for a check.
+const REQUEST_CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy)]
 struct ConnectionState {
@@ -44,6 +47,25 @@ impl ConnectionState {
         self.is_connected() && !self.is_metered()
     }
 
+    // Update blockers
+    fn blockers(self) -> u32 {
+        if self.is_metered() {
+            BLOCKER_METERED
+        } else {
+            0
+        }
+    }
+
+    fn check_allowed(self, ignore: u32) -> zbus::fdo::Result<()> {
+        if !self.is_connected() {
+            return Err(zbus::fdo::Error::NoNetwork("No usable connection".into()));
+        }
+        if self.blockers() & !ignore & BLOCKER_METERED != 0 {
+            return Err(zbus::fdo::Error::Failed("Connection is metered".into()));
+        }
+        Ok(())
+    }
+
     // Update connection state. Returns true if the state changed to a state we want to pull
     // updates over.
     fn update(&mut self, new_nm_state: (nm::Connectivity, nm::Metered)) -> bool {
@@ -60,15 +82,20 @@ struct Service {
     update_checker: UpdateChecker,
     manager: InterfaceRef<Manager>,
     noti_id: Option<u32>,
+    // Update version we last notified about.
+    notified: Option<String>,
     update: Option<UpdateInfo>,
     conn_state: ConnectionState,
 }
 
 impl Service {
-    pub async fn new(app_id: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub async fn new(
+        app_id: &str,
+        check_requests: async_channel::Sender<CheckRequest>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let network_manager = nm::NetworkManager::new().await?;
         let update_checker = UpdateChecker::new();
-        let manager = Manager::serve(update_checker.clone()).await?;
+        let manager = Manager::serve(update_checker.clone(), check_requests).await?;
 
         Ok(Self {
             nm: network_manager,
@@ -76,6 +103,7 @@ impl Service {
             update_checker,
             manager,
             noti_id: None,
+            notified: None,
             update: None,
             conn_state: ConnectionState::default(),
         })
@@ -138,45 +166,64 @@ impl Service {
         }
     }
 
+    // Tell DBus clients what keeps us from updating
+    async fn publish_blockers(&self) {
+        if let Err(err) = Manager::set_blockers(&self.manager, self.conn_state.blockers()).await {
+            warn!("Failed to publish blockers: {err}");
+        }
+    }
+
+    // Check for updates and publish the result.
+    async fn check_updates(
+        &mut self,
+        limit: Option<Duration>,
+    ) -> std::result::Result<(), UpdateError> {
+        trace!("Checking for updates…");
+        let update = match limit {
+            Some(limit) => self.update_checker.check_for_updates_within(limit).await?,
+            None => self.update_checker.check_for_updates().await?,
+        };
+        if let Some(update) = &update {
+            info!("Update available: {update:?}");
+        } else {
+            debug!("No updates available");
+        }
+
+        self.update = update;
+        self.publish_update().await;
+
+        Ok(())
+    }
+
     async fn maybe_notify_update(&mut self) -> std::result::Result<(), UpdateError> {
         if !self.conn_state.can_update() {
             trace!("No connection we should update over");
             return Ok(());
         }
 
-        trace!("Checking for updates…");
-        match self.update_checker.check_for_updates().await {
-            Ok(Some(update)) => {
-                info!("Update available: {update:?}");
-
-                if self
-                    .update
-                    .as_ref()
-                    .is_some_and(|current| current.version == update.version)
-                {
-                    return Ok(());
-                }
-
-                self.update = Some(update);
-                self.publish_update().await;
-                let _ = self.notify_update().await;
-            }
-
-            Ok(None) => {
-                debug!("No updates available");
-                self.update = None;
-                self.publish_update().await;
-            }
-
+        match self.check_updates(None).await {
             // Bubble up NotSupported so we can quit
             Err(e @ UpdateError::NotSupported(_)) => return Err(e),
 
             Err(err) => {
                 debug!("Failed to check for updates: {err}");
+                return Ok(());
             }
+
+            Ok(()) => {}
         }
 
+        let version = self.update.as_ref().map(|u| u.version.clone());
+        if should_notify(&mut self.notified, version.as_deref()) {
+            let _ = self.notify_update().await;
+        }
         Ok(())
+    }
+
+    async fn check_requested(&mut self, ignore: u32) -> zbus::fdo::Result<()> {
+        self.conn_state.check_allowed(ignore)?;
+        // No notification for client triggered checks
+        Ok(self.check_updates(Some(REQUEST_CHECK_TIMEOUT)).await?)
     }
 }
 
@@ -184,7 +231,18 @@ impl Service {
 #[command(version, about)]
 struct Args {}
 
-// Make sure we dont' check too often when connections change
+// Whether to notify about the `pending` update version. Updates `notified`
+// so we only do that once per version.
+fn should_notify(notified: &mut Option<String>, pending: Option<&str>) -> bool {
+    if notified.as_deref() == pending {
+        return false;
+    }
+
+    *notified = pending.map(str::to_owned);
+    pending.is_some()
+}
+
+// Make sure we don't check too often when connections change
 fn should_check_updates(last_check: Option<Instant>) -> bool {
     match last_check {
         None => true,
@@ -216,7 +274,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     i18n_init();
 
     let _args = Args::parse();
-    let mut app = Service::new("mobi.phosh.OsUpdater").await?;
+    let (check_tx, check_rx) = async_channel::bounded(1);
+    let mut app = Service::new("mobi.phosh.OsUpdater", check_tx).await?;
     let nm_rx = app.start_nm_monitor();
     let noti_rx = app.start_noti_monitor();
     let mut next_check = Box::pin(sleep(random_delay()));
@@ -227,6 +286,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::select! {
             Ok(new_nm_state) = nm_rx.recv() => {
                 let can_check = app.conn_state.update(new_nm_state);
+                app.publish_blockers().await;
 
                 if can_check && should_check_updates(last_update_check) {
                     match app.maybe_notify_update().await {
@@ -243,6 +303,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     last_update_check = Some(Instant::now());
                     next_check = Box::pin(sleep(random_delay()));
                 }
+            }
+
+            Ok(request) = check_rx.recv() => {
+                let result = app.check_requested(request.ignore).await;
+                // The client might be gone already
+                let _ = request.reply.send(result);
             }
 
             Ok(event) = noti_rx.recv() => {
@@ -290,6 +356,19 @@ mod tests {
     }
 
     #[test]
+    fn notify_once_per_version() {
+        let mut notified = None;
+
+        assert!(!should_notify(&mut notified, None));
+        assert!(should_notify(&mut notified, Some("2")));
+        assert!(!should_notify(&mut notified, Some("2")));
+        assert!(should_notify(&mut notified, Some("3")));
+        // The update going away and coming back is news again
+        assert!(!should_notify(&mut notified, None));
+        assert!(should_notify(&mut notified, Some("3")));
+    }
+
+    #[test]
     fn default_cannot_update() {
         assert!(!ConnectionState::default().can_update());
     }
@@ -323,6 +402,62 @@ mod tests {
                 !state(connectivity, Metered::No).can_update(),
                 "{connectivity:?}/No"
             );
+        }
+    }
+
+    #[test]
+    fn blockers_follow_metered() {
+        // metered
+        for metered in [Metered::Yes, Metered::GuessYes, Metered::Unknown] {
+            let s = state(Connectivity::Full, metered);
+            assert_eq!(s.blockers(), BLOCKER_METERED, "{metered:?}");
+        }
+        // not metered
+        for metered in [Metered::No, Metered::GuessNo] {
+            assert_eq!(
+                state(Connectivity::Full, metered).blockers(),
+                0,
+                "{metered:?}"
+            );
+        }
+        // Not known until NetworkManager told us
+        assert_eq!(ConnectionState::default().blockers(), BLOCKER_METERED);
+    }
+
+    #[test]
+    fn check_allowed_needs_connection() {
+        for ignore in [0, BLOCKER_METERED] {
+            assert!(matches!(
+                ConnectionState::default().check_allowed(ignore),
+                Err(zbus::fdo::Error::NoNetwork(_))
+            ));
+            assert!(matches!(
+                state(Connectivity::Limited, Metered::No).check_allowed(ignore),
+                Err(zbus::fdo::Error::NoNetwork(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn check_allowed_on_metered_only_if_asked() {
+        for metered in [Metered::Yes, Metered::GuessYes, Metered::Unknown] {
+            let s = state(Connectivity::Full, metered);
+            assert!(
+                matches!(s.check_allowed(0), Err(zbus::fdo::Error::Failed(_))),
+                "{metered:?}"
+            );
+            // Other bits don't help
+            assert!(
+                matches!(
+                    s.check_allowed(!BLOCKER_METERED),
+                    Err(zbus::fdo::Error::Failed(_))
+                ),
+                "{metered:?}"
+            );
+            assert!(s.check_allowed(BLOCKER_METERED).is_ok(), "{metered:?}");
+        }
+        for metered in [Metered::No, Metered::GuessNo] {
+            assert!(state(Connectivity::Full, metered).check_allowed(0).is_ok());
         }
     }
 

@@ -4,6 +4,10 @@
   <interface name="mobi.phosh.OsUpdater">
     <property name="UpdateAvailable" type="b" access="read"/>
     <property name="UpdateVersion" type="s" access="read"/>
+    <!-- What currently prevents updating
+         - 0x1 METERED: The connection is metered
+    -->
+    <property name="Blockers" type="u" access="read"/>
     <!-- Optional features of the host by id.
 	 The properties of a feature are
          - Description: (s)
@@ -12,6 +16,21 @@
      -->
     <method name="ListFeatures">
       <arg name="features" type="a{sa{sv}}" direction="out"/>
+    </method>
+    <!-- Check for updates now.
+         Flags:
+         - 0x1 IGNORE_METERED: Check even if the connection is metered.
+           Flags have the same bits as Blockers.
+         Errors:
+         - InvalidArgs: Unknown flags
+         - NoNetwork: There is no usable connection
+         - Failed: The connection is metered and IGNORE_METERED is not set,
+           or the check failed
+         - Timeout: The check timed out
+         - NotSupported: sysupdate is not usable
+     -->
+    <method name="CheckForUpdates">
+      <arg name="flags" type="u" direction="in"/>
     </method>
   </interface>
 </node>
