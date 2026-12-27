@@ -25,6 +25,7 @@ impl From<UpdateError> for zbus::fdo::Error {
         match err {
             UpdateError::NotSupported(_) => Self::NotSupported(err.to_string()),
             UpdateError::Failed(_) => Self::Failed(err.to_string()),
+            UpdateError::Timeout(_) => Self::Timeout(err.to_string()),
         }
     }
 }
@@ -377,6 +378,24 @@ mod tests {
                 .is_empty()
         );
         assert!(bool::try_from(ai["Enabled"].try_clone().unwrap()).unwrap());
+    }
+
+    #[test]
+    fn update_errors_map_to_dbus_errors() {
+        use zbus::fdo::Error;
+
+        assert!(matches!(
+            Error::from(UpdateError::Failed("x".into())),
+            Error::Failed(_)
+        ));
+        assert!(matches!(
+            Error::from(UpdateError::NotSupported("x".into())),
+            Error::NotSupported(_)
+        ));
+        assert!(matches!(
+            Error::from(UpdateError::Timeout("x".into())),
+            Error::Timeout(_)
+        ));
     }
 
     #[tokio::test]

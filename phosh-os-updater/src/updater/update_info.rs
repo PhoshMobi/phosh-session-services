@@ -23,12 +23,13 @@ pub struct Feature {
 pub enum UpdateError {
     Failed(String),
     NotSupported(String),
+    Timeout(String),
 }
 
 impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Failed(msg) => write!(f, "{msg}"),
+            Self::Failed(msg) | Self::Timeout(msg) => write!(f, "{msg}"),
             Self::NotSupported(service) => write!(f, "Service {service} not supported "),
         }
     }

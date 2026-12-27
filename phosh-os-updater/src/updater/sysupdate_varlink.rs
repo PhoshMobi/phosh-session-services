@@ -159,9 +159,21 @@ impl SysupdateVarlinkUpdateChecker {
     ///
     /// Will return `Err` if the Varlink calls fail
     pub async fn check_for_updates(&self) -> Result<Option<UpdateInfo>, UpdateError> {
-        timeout(CHECK_TIMEOUT, self.check_host())
+        self.check_for_updates_within(CHECK_TIMEOUT).await
+    }
+
+    /// Like [`Self::check_for_updates`] but gives up after `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Will return `Err` if the Varlink calls fail or take longer than `limit`
+    pub async fn check_for_updates_within(
+        &self,
+        limit: Duration,
+    ) -> Result<Option<UpdateInfo>, UpdateError> {
+        timeout(limit, self.check_host())
             .await
-            .map_err(|_| UpdateError::Failed("sysupdate check timed out".into()))?
+            .map_err(|_| UpdateError::Timeout("sysupdate check timed out".into()))?
     }
 
     /// Features of the host sorted by id.
@@ -172,7 +184,7 @@ impl SysupdateVarlinkUpdateChecker {
     pub async fn list_features(&self) -> Result<Vec<Feature>, UpdateError> {
         timeout(LOCAL_TIMEOUT, self.list_host_features())
             .await
-            .map_err(|_| UpdateError::Failed("sysupdate list features timed out".into()))?
+            .map_err(|_| UpdateError::Timeout("sysupdate list features timed out".into()))?
     }
 
     async fn list_host_features(&self) -> Result<Vec<Feature>, UpdateError> {
@@ -306,6 +318,32 @@ mod tests {
             {"id": {"class": "machine", "name": "m"}, "currentVersion": "99"},
             {"id": {"class": "host"}, "currentVersion": version, "currentVersionIsPending": false},
         ]}})
+    }
+
+    #[tokio::test]
+    async fn check_times_out() {
+        let path = std::env::temp_dir().join(format!(
+            "phosh-os-updater-{}-timeout.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        // Accept but never answer
+        tokio::spawn(async move {
+            let _conn = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let err = SysupdateVarlinkUpdateChecker::with_address(&path)
+            .check_for_updates_within(Duration::from_millis(50))
+            .await
+            .unwrap_err();
+        let _ = std::fs::remove_file(&path);
+
+        assert!(
+            matches!(&err, UpdateError::Timeout(msg) if msg.contains("timed out")),
+            "unexpected error {err:?}"
+        );
     }
 
     #[tokio::test]
