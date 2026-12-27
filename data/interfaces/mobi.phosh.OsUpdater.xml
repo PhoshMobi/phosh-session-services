@@ -4,6 +4,10 @@
   <interface name="mobi.phosh.OsUpdater">
     <property name="UpdateAvailable" type="b" access="read"/>
     <property name="UpdateVersion" type="s" access="read"/>
+    <!-- What currently prevents updating
+         - 0x1 METERED: The connection is metered
+    -->
+    <property name="Blockers" type="u" access="read"/>
     <!-- Optional features of the host by id.
 	 The properties of a feature are
          - Description: (s)

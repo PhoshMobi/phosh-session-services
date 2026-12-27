@@ -7,7 +7,7 @@ use clap::Parser;
 use gettextrs::{bind_textdomain_codeset, bindtextdomain, gettext, setlocale, textdomain};
 use log::{debug, info, trace, warn};
 use phosh_os_updater::config;
-use phosh_os_updater::manager::Manager;
+use phosh_os_updater::manager::{BLOCKER_METERED, Manager};
 use phosh_os_updater::updater::{UpdateChecker, UpdateError, UpdateInfo};
 use phosh_session_services::{nm, noti, pms};
 use tokio::time::sleep;
@@ -42,6 +42,15 @@ impl ConnectionState {
 
     fn can_update(self) -> bool {
         self.is_connected() && !self.is_metered()
+    }
+
+    // Update blockers
+    fn blockers(self) -> u32 {
+        if self.is_metered() {
+            BLOCKER_METERED
+        } else {
+            0
+        }
     }
 
     // Update connection state. Returns true if the state changed to a state we want to pull
@@ -138,6 +147,13 @@ impl Service {
         }
     }
 
+    // Tell DBus clients what keeps us from updating
+    async fn publish_blockers(&self) {
+        if let Err(err) = Manager::set_blockers(&self.manager, self.conn_state.blockers()).await {
+            warn!("Failed to publish blockers: {err}");
+        }
+    }
+
     async fn maybe_notify_update(&mut self) -> std::result::Result<(), UpdateError> {
         if !self.conn_state.can_update() {
             trace!("No connection we should update over");
@@ -184,7 +200,7 @@ impl Service {
 #[command(version, about)]
 struct Args {}
 
-// Make sure we dont' check too often when connections change
+// Make sure we don't check too often when connections change
 fn should_check_updates(last_check: Option<Instant>) -> bool {
     match last_check {
         None => true,
@@ -227,6 +243,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::select! {
             Ok(new_nm_state) = nm_rx.recv() => {
                 let can_check = app.conn_state.update(new_nm_state);
+                app.publish_blockers().await;
 
                 if can_check && should_check_updates(last_update_check) {
                     match app.maybe_notify_update().await {
@@ -324,6 +341,25 @@ mod tests {
                 "{connectivity:?}/No"
             );
         }
+    }
+
+    #[test]
+    fn blockers_follow_metered() {
+        // metered
+        for metered in [Metered::Yes, Metered::GuessYes, Metered::Unknown] {
+            let s = state(Connectivity::Full, metered);
+            assert_eq!(s.blockers(), BLOCKER_METERED, "{metered:?}");
+        }
+        // not metered
+        for metered in [Metered::No, Metered::GuessNo] {
+            assert_eq!(
+                state(Connectivity::Full, metered).blockers(),
+                0,
+                "{metered:?}"
+            );
+        }
+        // Not known until NetworkManager told us
+        assert_eq!(ConnectionState::default().blockers(), BLOCKER_METERED);
     }
 
     #[test]

@@ -14,6 +14,9 @@ use crate::updater::{Feature, UpdateChecker, UpdateError};
 const BUS_NAME: &str = "mobi.phosh.OsUpdater";
 const PATH: &str = "/mobi/phosh/OsUpdater";
 
+/// A `Blockers` bit: The connection is metered or we can't tell (yet)
+pub const BLOCKER_METERED: u32 = 1 << 0;
+
 /// Feature id to feature properties
 type Features = HashMap<String, HashMap<String, Variant<'static>>>;
 
@@ -44,6 +47,7 @@ pub struct Manager {
     checker: UpdateChecker,
     /// The version of the pending update if there is one
     update: Option<String>,
+    blockers: u32,
 }
 
 #[interface(name = "mobi.phosh.OsUpdater")]
@@ -58,6 +62,12 @@ impl Manager {
     #[zbus(property)]
     fn update_version(&self) -> String {
         self.update.clone().unwrap_or_default()
+    }
+
+    /// What keeps us from updating on our own
+    #[zbus(property)]
+    fn blockers(&self) -> u32 {
+        self.blockers
     }
 
     /// The optional features of the host
@@ -92,6 +102,8 @@ impl Manager {
                 Self {
                     checker,
                     update: None,
+                    // Until NetworkManager told us otherwise
+                    blockers: BLOCKER_METERED,
                 },
             )
             .await?;
@@ -118,6 +130,22 @@ impl Manager {
             manager.update_available_changed(emitter).await?;
         }
         manager.update_version_changed(emitter).await
+    }
+
+    /// Set what keeps us from updating (`BLOCKER_*`) and notify listeners if
+    /// it changed.
+    ///
+    /// # Errors
+    ///
+    /// Will return `Err` if emitting the property change fails.
+    pub async fn set_blockers(iface: &InterfaceRef<Self>, blockers: u32) -> zbus::Result<()> {
+        let mut manager = iface.get_mut().await;
+        if manager.blockers == blockers {
+            return Ok(());
+        }
+
+        manager.blockers = blockers;
+        manager.blockers_changed(iface.signal_emitter()).await
     }
 }
 
@@ -271,6 +299,34 @@ mod tests {
         assert_eq!(
             String::try_from(get(&props, "UpdateVersion").await).unwrap(),
             ""
+        );
+    }
+
+    #[tokio::test]
+    async fn blockers_property() {
+        let (client, iface) = connect(no_checker()).await;
+        let props = properties(&client).await;
+        let mut changed = props.receive_properties_changed().await.unwrap();
+
+        // Metered until we know better
+        assert_eq!(
+            u32::try_from(get(&props, "Blockers").await).unwrap(),
+            BLOCKER_METERED
+        );
+
+        Manager::set_blockers(&iface, 0).await.unwrap();
+        assert_eq!(next_changed(&mut changed).await, ["Blockers"]);
+        assert_eq!(u32::try_from(get(&props, "Blockers").await).unwrap(), 0);
+
+        // Same value: nothing is emitted
+        Manager::set_blockers(&iface, 0).await.unwrap();
+        Manager::set_blockers(&iface, BLOCKER_METERED)
+            .await
+            .unwrap();
+        assert_eq!(next_changed(&mut changed).await, ["Blockers"]);
+        assert_eq!(
+            u32::try_from(get(&props, "Blockers").await).unwrap(),
+            BLOCKER_METERED
         );
     }
 
