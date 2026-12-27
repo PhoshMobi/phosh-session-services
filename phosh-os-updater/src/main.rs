@@ -154,45 +154,49 @@ impl Service {
         }
     }
 
+    // Check for updates and publish the result
+    async fn check_updates(&mut self) -> std::result::Result<(), UpdateError> {
+        trace!("Checking for updates…");
+        if let Some(update) = self.update_checker.check_for_updates().await? {
+            info!("Update available: {update:?}");
+
+            if self
+                .update
+                .as_ref()
+                .is_some_and(|current| current.version == update.version)
+            {
+                return Ok(());
+            }
+
+            self.update = Some(update);
+            self.publish_update().await;
+            let _ = self.notify_update().await;
+        } else {
+            debug!("No updates available");
+            self.update = None;
+            self.publish_update().await;
+        }
+
+        Ok(())
+    }
+
     async fn maybe_notify_update(&mut self) -> std::result::Result<(), UpdateError> {
         if !self.conn_state.can_update() {
             trace!("No connection we should update over");
             return Ok(());
         }
 
-        trace!("Checking for updates…");
-        match self.update_checker.check_for_updates().await {
-            Ok(Some(update)) => {
-                info!("Update available: {update:?}");
-
-                if self
-                    .update
-                    .as_ref()
-                    .is_some_and(|current| current.version == update.version)
-                {
-                    return Ok(());
-                }
-
-                self.update = Some(update);
-                self.publish_update().await;
-                let _ = self.notify_update().await;
-            }
-
-            Ok(None) => {
-                debug!("No updates available");
-                self.update = None;
-                self.publish_update().await;
-            }
-
+        match self.check_updates().await {
             // Bubble up NotSupported so we can quit
-            Err(e @ UpdateError::NotSupported(_)) => return Err(e),
+            Err(e @ UpdateError::NotSupported(_)) => Err(e),
 
             Err(err) => {
                 debug!("Failed to check for updates: {err}");
+                Ok(())
             }
-        }
 
-        Ok(())
+            Ok(()) => Ok(()),
+        }
     }
 }
 
