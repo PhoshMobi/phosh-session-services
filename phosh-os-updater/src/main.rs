@@ -69,6 +69,8 @@ struct Service {
     update_checker: UpdateChecker,
     manager: InterfaceRef<Manager>,
     noti_id: Option<u32>,
+    // Update version we last notified about
+    notified: Option<String>,
     update: Option<UpdateInfo>,
     conn_state: ConnectionState,
 }
@@ -85,6 +87,7 @@ impl Service {
             update_checker,
             manager,
             noti_id: None,
+            notified: None,
             update: None,
             conn_state: ConnectionState::default(),
         })
@@ -157,25 +160,15 @@ impl Service {
     // Check for updates and publish the result
     async fn check_updates(&mut self) -> std::result::Result<(), UpdateError> {
         trace!("Checking for updates…");
-        if let Some(update) = self.update_checker.check_for_updates().await? {
+        let update = self.update_checker.check_for_updates().await?;
+        if let Some(update) = &update {
             info!("Update available: {update:?}");
-
-            if self
-                .update
-                .as_ref()
-                .is_some_and(|current| current.version == update.version)
-            {
-                return Ok(());
-            }
-
-            self.update = Some(update);
-            self.publish_update().await;
-            let _ = self.notify_update().await;
         } else {
             debug!("No updates available");
-            self.update = None;
-            self.publish_update().await;
         }
+
+        self.update = update;
+        self.publish_update().await;
 
         Ok(())
     }
@@ -188,21 +181,38 @@ impl Service {
 
         match self.check_updates().await {
             // Bubble up NotSupported so we can quit
-            Err(e @ UpdateError::NotSupported(_)) => Err(e),
+            Err(e @ UpdateError::NotSupported(_)) => return Err(e),
 
             Err(err) => {
                 debug!("Failed to check for updates: {err}");
-                Ok(())
+                return Ok(());
             }
 
-            Ok(()) => Ok(()),
+            Ok(()) => {}
         }
+
+        let version = self.update.as_ref().map(|u| u.version.clone());
+        if should_notify(&mut self.notified, version.as_deref()) {
+            let _ = self.notify_update().await;
+        }
+        Ok(())
     }
 }
 
 #[derive(Parser, Debug)]
 #[command(version, about)]
 struct Args {}
+
+// Whether to notify about the `pending` update version. Updates `notified`
+// so we only do that once per version.
+fn should_notify(notified: &mut Option<String>, pending: Option<&str>) -> bool {
+    if notified.as_deref() == pending {
+        return false;
+    }
+
+    *notified = pending.map(str::to_owned);
+    pending.is_some()
+}
 
 // Make sure we don't check too often when connections change
 fn should_check_updates(last_check: Option<Instant>) -> bool {
@@ -308,6 +318,19 @@ mod tests {
             connectivity,
             metered,
         }
+    }
+
+    #[test]
+    fn notify_once_per_version() {
+        let mut notified = None;
+
+        assert!(!should_notify(&mut notified, None));
+        assert!(should_notify(&mut notified, Some("2")));
+        assert!(!should_notify(&mut notified, Some("2")));
+        assert!(should_notify(&mut notified, Some("3")));
+        // The update going away and coming back is news again
+        assert!(!should_notify(&mut notified, None));
+        assert!(should_notify(&mut notified, Some("3")));
     }
 
     #[test]
