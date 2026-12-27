@@ -4,7 +4,11 @@
 //! The `mobi.phosh.OsUpdater` D-Bus API.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use async_channel::Sender;
+use tokio::sync::oneshot;
 use zbus::fdo::RequestNameFlags;
 use zbus::object_server::InterfaceRef;
 use zbus::{Connection, Variant, interface};
@@ -16,6 +20,17 @@ const PATH: &str = "/mobi/phosh/OsUpdater";
 
 /// A `Blockers` bit: The connection is metered or we can't tell (yet)
 pub const BLOCKER_METERED: u32 = 1 << 0;
+
+/// `CheckForUpdates` flag:
+const IGNORE_METERED: u32 = BLOCKER_METERED;
+
+/// A client asked for an update check
+pub struct CheckRequest {
+    /// `BLOCKER_*` bits to ignore
+    pub ignore: u32,
+    /// Gets the result of the check
+    pub reply: oneshot::Sender<zbus::fdo::Result<()>>,
+}
 
 /// Feature id to feature properties
 type Features = HashMap<String, HashMap<String, Variant<'static>>>;
@@ -46,9 +61,10 @@ fn features_to_dbus(features: Vec<Feature>) -> Features {
 
 pub struct Manager {
     checker: UpdateChecker,
+    requests: Sender<CheckRequest>,
     /// The version of the pending update if there is one
-    update: Option<String>,
-    blockers: u32,
+    update: Mutex<Option<String>>,
+    blockers: AtomicU32,
 }
 
 #[interface(name = "mobi.phosh.OsUpdater")]
@@ -56,37 +72,65 @@ impl Manager {
     /// Is there an update available for installation?
     #[zbus(property)]
     fn update_available(&self) -> bool {
-        self.update.is_some()
+        self.update().is_some()
     }
 
     /// The new version
     #[zbus(property)]
     fn update_version(&self) -> String {
-        self.update.clone().unwrap_or_default()
+        self.update().clone().unwrap_or_default()
     }
 
     /// What keeps us from updating on our own
     #[zbus(property)]
     fn blockers(&self) -> u32 {
-        self.blockers
+        self.blockers.load(Ordering::Relaxed)
     }
 
     /// The optional features of the host
     async fn list_features(&self) -> zbus::fdo::Result<Features> {
         Ok(features_to_dbus(self.checker.list_features().await?))
     }
+
+    /// Check for updates now
+    async fn check_for_updates(&self, flags: u32) -> zbus::fdo::Result<()> {
+        if flags & !IGNORE_METERED != 0 {
+            return Err(zbus::fdo::Error::InvalidArgs(format!(
+                "Unknown flags {:#x}",
+                flags & !IGNORE_METERED
+            )));
+        }
+
+        let gone = || zbus::fdo::Error::Failed("Update service is shutting down".into());
+        let (reply, result) = oneshot::channel();
+        self.requests
+            .send(CheckRequest {
+                ignore: flags,
+                reply,
+            })
+            .await
+            .map_err(|_| gone())?;
+        result.await.map_err(|_| gone())?
+    }
 }
 
 impl Manager {
+    fn update(&self) -> MutexGuard<'_, Option<String>> {
+        self.update.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Export the API on the session bus.
     ///
     /// # Errors
     ///
     /// Will return `Err` if the bus name can't be acquired, e.g. when another
     /// instance is running.
-    pub async fn serve(checker: UpdateChecker) -> zbus::Result<InterfaceRef<Self>> {
+    pub async fn serve(
+        checker: UpdateChecker,
+        requests: Sender<CheckRequest>,
+    ) -> zbus::Result<InterfaceRef<Self>> {
         let cnx = Connection::session().await?;
-        let iface = Self::export(&cnx, checker).await?;
+        let iface = Self::export(&cnx, checker, requests).await?;
 
         // Fail if we can't acquire the bus name
         cnx.request_name_with_flags(BUS_NAME, RequestNameFlags::DO_NOT_QUEUE)
@@ -95,16 +139,21 @@ impl Manager {
         Ok(iface)
     }
 
-    async fn export(cnx: &Connection, checker: UpdateChecker) -> zbus::Result<InterfaceRef<Self>> {
+    async fn export(
+        cnx: &Connection,
+        checker: UpdateChecker,
+        requests: Sender<CheckRequest>,
+    ) -> zbus::Result<InterfaceRef<Self>> {
         let server = cnx.object_server();
         server
             .at(
                 PATH,
                 Self {
                     checker,
-                    update: None,
+                    requests,
+                    update: Mutex::new(None),
                     // Until NetworkManager told us otherwise
-                    blockers: BLOCKER_METERED,
+                    blockers: AtomicU32::new(BLOCKER_METERED),
                 },
             )
             .await?;
@@ -118,16 +167,19 @@ impl Manager {
     ///
     /// Will return `Err` if emitting the property changes fails.
     pub async fn set_update(iface: &InterfaceRef<Self>, version: Option<&str>) -> zbus::Result<()> {
-        let mut manager = iface.get_mut().await;
-        if manager.update.as_deref() == version {
-            return Ok(());
-        }
-
-        let was_available = manager.update.is_some();
-        manager.update = version.map(str::to_owned);
+        let manager = iface.get().await;
+        let was_available = {
+            let mut update = manager.update();
+            if update.as_deref() == version {
+                return Ok(());
+            }
+            let was_available = update.is_some();
+            *update = version.map(str::to_owned);
+            was_available
+        };
 
         let emitter = iface.signal_emitter();
-        if was_available != manager.update.is_some() {
+        if was_available != version.is_some() {
             manager.update_available_changed(emitter).await?;
         }
         manager.update_version_changed(emitter).await
@@ -140,12 +192,11 @@ impl Manager {
     ///
     /// Will return `Err` if emitting the property change fails.
     pub async fn set_blockers(iface: &InterfaceRef<Self>, blockers: u32) -> zbus::Result<()> {
-        let mut manager = iface.get_mut().await;
-        if manager.blockers == blockers {
+        let manager = iface.get().await;
+        if manager.blockers.swap(blockers, Ordering::Relaxed) == blockers {
             return Ok(());
         }
 
-        manager.blockers = blockers;
         manager.blockers_changed(iface.signal_emitter()).await
     }
 }
@@ -153,6 +204,7 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::time::Duration;
 
     use futures_lite::StreamExt;
     use serde_json::json;
@@ -207,7 +259,15 @@ mod tests {
     }
 
     /// Server and client side of a peer to peer connection, no bus needed
+    /// Nobody serves the check requests.
     async fn connect(checker: UpdateChecker) -> (Connection, InterfaceRef<Manager>) {
+        connect_with_requests(checker, async_channel::bounded(1).0).await
+    }
+
+    async fn connect_with_requests(
+        checker: UpdateChecker,
+        requests: Sender<CheckRequest>,
+    ) -> (Connection, InterfaceRef<Manager>) {
         let (server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
         server_stream.set_nonblocking(true).unwrap();
         client_stream.set_nonblocking(true).unwrap();
@@ -219,7 +279,7 @@ mod tests {
             Builder::unix_stream(client_stream).p2p().build(),
         )
         .unwrap();
-        let iface = Manager::export(&server, checker).await.unwrap();
+        let iface = Manager::export(&server, checker, requests).await.unwrap();
         // The client needs the server to stay around
         std::mem::forget(server);
         (client, iface)
@@ -328,6 +388,107 @@ mod tests {
         assert_eq!(
             u32::try_from(get(&props, "Blockers").await).unwrap(),
             BLOCKER_METERED
+        );
+    }
+
+    async fn check_for_updates(client: &Connection, flags: u32) -> zbus::Result<()> {
+        // Not hanging is part of the test
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            client.call_method(
+                None::<&str>,
+                PATH,
+                Some(IFACE),
+                "CheckForUpdates",
+                &(flags,),
+            ),
+        )
+        .await
+        .expect("CheckForUpdates hangs")
+        .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn check_for_updates_publishes_result() {
+        let (tx, rx) = async_channel::bounded(1);
+        let (client, iface) = connect_with_requests(no_checker(), tx).await;
+        let props = properties(&client).await;
+
+        let main_loop = tokio::spawn(async move {
+            let request = rx.recv().await.unwrap();
+            assert_eq!(request.ignore, 0);
+            Manager::set_update(&iface, Some("42")).await.unwrap();
+            request.reply.send(Ok(())).unwrap();
+        });
+
+        check_for_updates(&client, 0).await.unwrap();
+        main_loop.await.unwrap();
+        // Already there when the call returns
+        assert_eq!(
+            String::try_from(get(&props, "UpdateVersion").await).unwrap(),
+            "42"
+        );
+    }
+
+    #[tokio::test]
+    async fn check_for_updates_ignore_metered() {
+        let (tx, rx) = async_channel::bounded(1);
+        let (client, _iface) = connect_with_requests(no_checker(), tx).await;
+
+        let main_loop = tokio::spawn(async move {
+            let request = rx.recv().await.unwrap();
+            assert_eq!(request.ignore, BLOCKER_METERED);
+            request.reply.send(Ok(())).unwrap();
+        });
+
+        check_for_updates(&client, IGNORE_METERED).await.unwrap();
+        main_loop.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn check_for_updates_unknown_flags() {
+        let (tx, rx) = async_channel::bounded(1);
+        let (client, _iface) = connect_with_requests(no_checker(), tx).await;
+
+        let err = check_for_updates(&client, IGNORE_METERED | 0x10)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, zbus::Error::FDO(e) if matches!(**e, zbus::fdo::Error::InvalidArgs(_))),
+            "unexpected error {err:?}"
+        );
+        // Didn't get that far
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn check_for_updates_error_is_forwarded() {
+        let (tx, rx) = async_channel::bounded(1);
+        let (client, _iface) = connect_with_requests(no_checker(), tx).await;
+
+        tokio::spawn(async move {
+            let request = rx.recv().await.unwrap();
+            let err = zbus::fdo::Error::NoNetwork("Offline".into());
+            request.reply.send(Err(err)).unwrap();
+        });
+
+        let err = check_for_updates(&client, 0).await.unwrap_err();
+        assert!(
+            matches!(&err, zbus::Error::FDO(e) if matches!(**e, zbus::fdo::Error::NoNetwork(_))),
+            "unexpected error {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn check_for_updates_without_main_loop() {
+        let (tx, rx) = async_channel::bounded(1);
+        let (client, _iface) = connect_with_requests(no_checker(), tx).await;
+        drop(rx);
+
+        let err = check_for_updates(&client, 0).await.unwrap_err();
+        assert!(
+            matches!(&err, zbus::Error::FDO(e) if matches!(**e, zbus::fdo::Error::Failed(_))),
+            "unexpected error {err:?}"
         );
     }
 
